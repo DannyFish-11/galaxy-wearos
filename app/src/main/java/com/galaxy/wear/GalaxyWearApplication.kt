@@ -374,7 +374,7 @@ class GalaxyWearApplication : Application() {
             Log.w(TAG, "网关不认这块表的令牌($reason),需要重新配对")
             _needsRepair.value = true
         }
-        // 一直连着的表也要续:只在连上那一刻续的话,连着超过一天,手里就是一枚过期的令牌,下次断线就再也连不回来。
+        // 一直连着的表也要续:只在连上那一刻续的话,连着超过一周,手里就是一枚过期的令牌,下次断线就再也连不回来。
         appScope.launch {
             while (isActive) {
                 delay(TOKEN_CHECK_INTERVAL_MS)

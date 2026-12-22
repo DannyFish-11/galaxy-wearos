@@ -14,7 +14,7 @@ import kotlinx.serialization.json.jsonPrimitive
  * 手表**不验签**(验签是网关的事,密钥也不在手表上),只读 `exp` 来决定什么时候去续 ——
  * 读错了的后果是「多续一次」或「晚续一次」,续的时候网关会真正验。
  *
- * 默认 24 小时有效期。续期条件是旧令牌**还有效**(网关: 签名对、没过期、没撤销),所以必须在到期前
+ * 7 天有效期。续期条件是旧令牌**还有效**(网关: 签名对、没过期、没撤销),所以必须在到期前
  * 续:过期了就只能重新配对。离到期不足 [RENEW_BEFORE_MS] 就续,给断网留足余地。
  *
  * 不是能力令牌的(比如手填的静态 API 令牌)读不出 `exp` → 当成「无需续期」,不去碰它。
@@ -22,10 +22,10 @@ import kotlinx.serialization.json.jsonPrimitive
 object CapabilityTokenExpiry {
 
     /**
-     * 离到期不足这么久就续。24 小时的令牌每 6 小时续一次:手表随时没电、断网,回来时手里的令牌至少还有
-     * 18 小时(原先等到只剩 6 小时才续,夜里没电一晚上就得重新配对)。手机是同一个数。
+     * 离到期不足这么久就续。7 天的令牌大约每天续一次:手表没电、断网好几天,回来时手里的令牌还能用。
+     * 手机是同一个数。
      */
-    const val RENEW_BEFORE_MS: Long = 18L * 60 * 60 * 1000
+    const val RENEW_BEFORE_MS: Long = 6L * 24 * 60 * 60 * 1000
 
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 

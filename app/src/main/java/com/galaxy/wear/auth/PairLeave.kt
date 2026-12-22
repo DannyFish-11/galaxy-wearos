@@ -7,7 +7,7 @@ package com.galaxy.wear.auth
  * `POST /api/v1/pair/leave`，智能体那边作废令牌、把它移出名册和 tailnet。
  *
  * 不论网关怎么回，本机都忘掉这次配对 —— 人要退出，不能因为此刻连不上智能体就退不掉。
- * 连不上时那枚令牌最多 24 小时自然失效，也可以在面板上移除。
+ * 连不上时那枚令牌最多 7 天自然失效，也可以在面板上移除。
  *
  * 纯 Kotlin，不碰 Android。
  */
@@ -37,6 +37,6 @@ object PairLeave {
     fun text(outcome: Outcome): String = when (outcome) {
         Outcome.LEFT -> "已解除配对，智能体那边也已移除这块表"
         Outcome.ALREADY_GONE -> "已解除配对（智能体那边早已不认这块表）"
-        Outcome.UNREACHABLE -> "本机已解除配对；没连上智能体，它那边的令牌 24 小时内自然失效，也可在面板上移除"
+        Outcome.UNREACHABLE -> "本机已解除配对；没连上智能体，它那边的令牌 7 天内自然失效，也可在面板上移除"
     }
 }

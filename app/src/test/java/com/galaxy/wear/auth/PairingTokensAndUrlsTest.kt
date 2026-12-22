@@ -69,12 +69,13 @@ class PairingTokensAndUrlsTest {
     @Test
     fun `a token with plenty of life left is not renewed`() {
         val now = 1_700_000_000_000L
-        assertFalse(CapabilityTokenExpiry.shouldRenew(token(1_700_000_000.0 + 20 * 3600), now))
+        assertFalse(CapabilityTokenExpiry.shouldRenew(token(1_700_000_000.0 + 6.1 * 24 * 3600), now))
     }
 
     @Test
-    fun `a token close to expiry is renewed`() {
+    fun `a seven-day token is renewed about once a day`() {
         val now = 1_700_000_000_000L
+        assertTrue(CapabilityTokenExpiry.shouldRenew(token(1_700_000_000.0 + 5.9 * 24 * 3600), now))
         assertTrue(CapabilityTokenExpiry.shouldRenew(token(1_700_000_000.0 + 3 * 3600), now))
         assertTrue(CapabilityTokenExpiry.shouldRenew(token(1_700_000_000.0 + 60), now))
     }
