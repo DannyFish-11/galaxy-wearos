@@ -21,8 +21,11 @@ import kotlinx.serialization.json.jsonPrimitive
  */
 object CapabilityTokenExpiry {
 
-    /** 离到期不足这么久就续。24h 的令牌,最多在到期前 6 小时才续。 */
-    const val RENEW_BEFORE_MS: Long = 6L * 60 * 60 * 1000
+    /**
+     * 离到期不足这么久就续。24 小时的令牌每 6 小时续一次:手表随时没电、断网,回来时手里的令牌至少还有
+     * 18 小时(原先等到只剩 6 小时才续,夜里没电一晚上就得重新配对)。手机是同一个数。
+     */
+    const val RENEW_BEFORE_MS: Long = 18L * 60 * 60 * 1000
 
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 

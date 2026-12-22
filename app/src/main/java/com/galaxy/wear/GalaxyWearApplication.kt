@@ -78,6 +78,9 @@ class GalaxyWearApplication : Application() {
         private const val MAX_RECONNECT_ATTEMPTS = 20
         /** 到达上限后，网络事件触发的自动重连降为最多这么久一次（而不是永久放弃）。 */
         private const val SLOW_RECONNECT_INTERVAL_MS = 10L * 60 * 1000
+
+        /** 多久看一次配对令牌该不该续。 */
+        private const val TOKEN_CHECK_INTERVAL_MS = 30L * 60 * 1000
     }
 
     private val _connectionState = MutableStateFlow(AIPConnectionState.DISCONNECTED)
@@ -361,6 +364,25 @@ class GalaxyWearApplication : Application() {
             return
         }
 
+        aipClient.nextAttempt = {
+            val savedUrl = encryptedPrefs.getString(KEY_SERVER_URL, "").orEmpty()
+            val savedToken = encryptedPrefs.getString(KEY_AUTH_TOKEN, "").orEmpty()
+            if (savedUrl.isEmpty() || savedToken.isEmpty()) null
+            else AIPClient.Attempt(nextConnectUrl(savedUrl), freshToken(savedToken))
+        }
+        aipClient.onAuthRejected = { reason ->
+            Log.w(TAG, "网关不认这块表的令牌($reason),需要重新配对")
+            _needsRepair.value = true
+        }
+        // 一直连着的表也要续:只在连上那一刻续的话,连着超过一天,手里就是一枚过期的令牌,下次断线就再也连不回来。
+        appScope.launch {
+            while (isActive) {
+                delay(TOKEN_CHECK_INTERVAL_MS)
+                val saved = encryptedPrefs.getString(KEY_AUTH_TOKEN, "").orEmpty()
+                if (saved.isNotEmpty()) freshToken(saved)
+            }
+        }
+
         // Observe connection state (drives the home status line, the tile and the foreground notification)
         appScope.launch {
             try {
@@ -407,7 +429,9 @@ class GalaxyWearApplication : Application() {
                     // 而网关常常就在没有外网出口的家庭局域网里，那种网络永远不会被判定为 VALIDATED，
                     // 于是回到家连上 Wi-Fi 也永远不触发重连。
                     val hasInternet = caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
-                    if (hasInternet && _connectionState.value == AIPConnectionState.DISCONNECTED) {
+                    // ERROR 也算没连上:连不通(超时、地址不对)之后就停在 ERROR,只认 DISCONNECTED 的话换了网也不会去连。
+                    // 令牌已经不能用了就别连了 —— 只有重新配对能解决。
+                    if (hasInternet && _connectionState.value.isTerminal && !_needsRepair.value) {
                         // P2-FIX: 失败次数多了就放慢，不是放弃。以前到上限就永久放弃——重置要靠
                         // 「连接成功」，而成功要先重连，所以放弃之后只能靠用户去设置里手动连。
                         val nowMs = System.currentTimeMillis()

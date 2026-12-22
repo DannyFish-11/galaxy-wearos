@@ -33,6 +33,23 @@ class TokenRenewalIsWiredTest {
     }
 
     @Test
+    fun `the client's own reconnect gets the current token and the next address`() {
+        val wiring = app.substringAfter("aipClient.nextAttempt = {").substringBefore("aipClient.onAuthRejected")
+        assertTrue(wiring.contains("freshToken(savedToken)") && wiring.contains("nextConnectUrl(savedUrl)"))
+    }
+
+    @Test
+    fun `a watch that stays connected for days keeps its token fresh`() {
+        assertTrue(app.contains("delay(TOKEN_CHECK_INTERVAL_MS)"))
+    }
+
+    @Test
+    fun `a new network also wakes up a watch stuck in ERROR`() {
+        val callback = app.substringAfter("override fun onAvailable(network: Network)").substringBefore("override fun onLost(")
+        assertTrue(callback.contains("_connectionState.value.isTerminal && !_needsRepair.value"))
+    }
+
+    @Test
     fun `a token that cannot be renewed tells the user to pair again`() {
         assertTrue(app.contains("val needsRepair: StateFlow<Boolean>"))
         val fresh = app.substringAfter("private suspend fun freshToken(").substringBefore("// FIX(connect)")

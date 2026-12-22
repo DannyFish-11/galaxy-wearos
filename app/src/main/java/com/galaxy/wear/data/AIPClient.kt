@@ -157,6 +157,22 @@ class AIPClient(
     @Volatile
     var memberActions: () -> List<String> = { WatchMember.reportable { false } }
 
+    /** 一次重连要去的地方和要用的令牌。 */
+    data class Attempt(val url: String, val token: String)
+
+    /**
+     * 每次自己重连之前问一次:这回连哪个地址、用哪枚令牌。由 Application 设;没设(或返回 null)就沿用上一次的。
+     *
+     * 此前一直拿断线前那两样重试:令牌早在别处续过了,这里还用旧的,网关不认,手表就此停在 ERROR;人已经出了门,
+     * 这里还在拨家里的局域网地址。
+     */
+    @Volatile
+    var nextAttempt: (suspend () -> Attempt?)? = null
+
+    /** 网关明确不认手里的令牌(自动重连随之停下)。由 Application 设,据此提示重新配对。 */
+    @Volatile
+    var onAuthRejected: (reason: String) -> Unit = {}
+
     /** 表上有、此刻做不了的动作 → 原因(进设备自述的 `unavailable`)。由 Application 设。 */
     @Volatile
     var memberUnavailable: () -> Map<String, String> = { emptyMap() }
@@ -643,13 +659,11 @@ class AIPClient(
                     // 回同一个 command_id 的 command_result;网关默认只等 15 秒。
                     emitMessage(AIPMessage(type = MsgType.COMMAND, payload = json, deviceId = deviceId))
                 }
-                "auth_failed" -> {
-                    Log.e(GalaxyWearApplication.TAG, "Authentication failed")
+                "auth_failed", "auth_invalid" -> {
+                    val reason = json["reason"]?.jsonPrimitive?.contentOrNull ?: typeStr
+                    Log.e(GalaxyWearApplication.TAG, "Gateway rejected the token: $reason")
                     _connectionState.value = AIPConnectionState.ERROR
-                }
-                "auth_invalid" -> {
-                    Log.e(GalaxyWearApplication.TAG, "Auth token invalid")
-                    _connectionState.value = AIPConnectionState.ERROR
+                    onAuthRejected(reason)
                 }
                 "command_result" -> {
                     // X-DATA-CR1: Emit unified AIPMessage data class with COMMAND_RESULT type
@@ -987,7 +1001,11 @@ class AIPClient(
                 if (current != AIPConnectionState.AUTHENTICATED && current != AIPConnectionState.CONNECTING) {
                     Log.i(GalaxyWearApplication.TAG, "Attempting reconnect...")
                     try {
-                        connect(serverUrl, token, deviceId)
+                        val id = deviceId
+                        val fresh = nextAttempt?.invoke()
+                        // 问的这一会儿里人可能已经断开 / 解除配对了
+                        if (isDisposed || serverUrl.isBlank()) return@launch
+                        connect(fresh?.url ?: serverUrl, fresh?.token ?: token, id)
                     } catch (e: CancellationException) {
                         // Normal shutdown
                     } catch (e: Exception) {

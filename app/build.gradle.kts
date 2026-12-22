@@ -290,4 +290,6 @@ dependencies {
 
     // Testing
     testImplementation("junit:junit:4.13.2")
+    // 对着真的 WebSocket 服务端测连接(版本与 ktor-client-okhttp 带进来的 okhttp 对齐)
+    testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
 }
