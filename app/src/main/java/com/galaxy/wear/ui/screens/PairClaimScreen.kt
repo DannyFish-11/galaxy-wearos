@@ -71,6 +71,8 @@ fun PairClaimScreen(
 
     var code by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
+    // 网关收下了码，正等人在电脑上点「批准」
+    var waitingForClick by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     // 配对成功、但出门直连没开成时的说明：不直接跳走，让人看到原因
     var notice by remember { mutableStateOf<String?>(null) }
@@ -84,7 +86,11 @@ fun PairClaimScreen(
             if (busy) {
                 CircularProgressIndicator(modifier = Modifier.size(32.dp))
                 Spacer(Modifier.height(8.dp))
-                Text("正在接入…", style = MaterialTheme.typography.body2)
+                Text(
+                    if (waitingForClick) "在电脑上点一下「批准」" else "正在接入…",
+                    style = MaterialTheme.typography.body2,
+                    textAlign = TextAlign.Center,
+                )
                 return@Column
             }
 
@@ -168,7 +174,9 @@ fun PairClaimScreen(
                                 deviceId = deviceId,
                                 deviceName = deviceName,
                                 code = code,
+                                onWaiting = { waitingForClick = true },
                             )
+                            waitingForClick = false
                             busy = false
                             if (r.ok) {
                                 val why = PairingMessages.tailnetNotice(r.tailnetUnavailableReason)

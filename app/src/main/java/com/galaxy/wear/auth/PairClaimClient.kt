@@ -127,6 +127,7 @@ class PairClaimClient(private val context: Context) {
      * @param deviceId 本表连 WS 时自报的那个 id —— 令牌签给它。
      * @param code 面板上的 6 位短码（大小写不敏感）。与 [link] 二选一。
      * @param link 扫码得到的 `galaxy://pair?...` 链接。与 [code] 二选一。
+     * @param onWaiting 网关收下了，正等人在电脑上点「批准」。这时拿同一个码接着问，直到有结果（[PairWait]）。
      */
     suspend fun claim(
         serverUrl: String,
@@ -134,6 +135,7 @@ class PairClaimClient(private val context: Context) {
         deviceName: String? = null,
         code: String? = null,
         link: String? = null,
+        onWaiting: () -> Unit = {},
     ): ClaimResult {
         if (code.isNullOrBlank() && link.isNullOrBlank()) {
             return ClaimResult(ok = false, error = "need_code_or_link")
@@ -146,31 +148,37 @@ class PairClaimClient(private val context: Context) {
         val url = PairUrl.apiUrl(serverUrl, PATH_CLAIM)
             ?: return ClaimResult(ok = false, error = if (serverUrl.isBlank()) "need_server_address" else "cleartext_not_allowed")
         return try {
-            val response = httpClient.post(url) {
-                contentType(ContentType.Application.Json)
-                setBody(
-                    buildJsonObject {
-                        if (!code.isNullOrBlank()) put("code", code.trim().uppercase())
-                        if (!link.isNullOrBlank()) put("link", link.trim())
-                        put("device_id", deviceId)
-                        if (!deviceName.isNullOrBlank()) put("name", deviceName)
-                        put("device_type", "wearos")
-                        // App 里嵌了用户态 tailnet 进程(Wear OS 装不了 VpnService 类 App),第一次加入要一把钥匙。
-                        // 中心看这一项决定发不发,不看设备类型(V2 core/routes/pairing._TAILNET_MODES)。
-                        put("tailnet", "embedded")
-                    }
+            val answer = PairWait.untilAnswered(onWaiting) {
+                val response = httpClient.post(url) {
+                    contentType(ContentType.Application.Json)
+                    setBody(
+                        buildJsonObject {
+                            if (!code.isNullOrBlank()) put("code", code.trim().uppercase())
+                            if (!link.isNullOrBlank()) put("link", link.trim())
+                            put("device_id", deviceId)
+                            if (!deviceName.isNullOrBlank()) put("name", deviceName)
+                            put("device_type", "wearos")
+                            // App 里嵌了用户态 tailnet 进程(Wear OS 装不了 VpnService 类 App),第一次加入要一把钥匙。
+                            // 中心看这一项决定发不发,不看设备类型(V2 core/routes/pairing._TAILNET_MODES)。
+                            put("tailnet", "embedded")
+                        }
+                    )
+                }
+                PairWait.Answer(
+                    response.status.value,
+                    runCatching { jsonFormat.parseToJsonElement(response.bodyAsText()).jsonObject }.getOrNull(),
                 )
             }
 
-            if (response.status.value == HTTP_TOO_MANY_REQUESTS) {
+            if (answer.waiting) return ClaimResult(ok = false, error = "nobody_clicked")
+            if (answer.status == HTTP_FORBIDDEN && answer.body != null) return ClaimResult(ok = false, error = "not_approved")
+            if (answer.status == HTTP_TOO_MANY_REQUESTS) {
                 // 服务端按来源节流猜错次数。**可恢复**，与"码不对"要分开报 ——
                 // 否则用户会在小屏上一遍遍重输一个其实没问题的码。
                 return ClaimResult(ok = false, error = "too_many_attempts")
             }
 
-            val body = runCatching { jsonFormat.parseToJsonElement(response.bodyAsText()).jsonObject }
-                .getOrNull()
-                ?: return ClaimResult(ok = false, error = "bad_response_${response.status.value}")
+            val body = answer.body ?: return ClaimResult(ok = false, error = "bad_response_${answer.status}")
 
             // 缺字段按 false 处理：拿不到"成功"的证据就不能当成成功。
             if (body["success"]?.jsonPrimitive?.booleanOrNull != true) {
@@ -442,5 +450,6 @@ class PairClaimClient(private val context: Context) {
         /** 一次性钥匙等价于"能以一台新设备的身份进你的 tailnet",进加密存储。 */
         const val KEY_TAILNET_AUTH_KEY = "tailnet_auth_key"
         private const val HTTP_TOO_MANY_REQUESTS = 429
+        private const val HTTP_FORBIDDEN = 403
     }
 }

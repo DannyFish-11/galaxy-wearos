@@ -20,6 +20,8 @@ object PairingMessages {
     fun claimErrorText(error: String?): String = when (error) {
         "too_many_attempts" -> "错太多次，等几分钟"
         "network_error" -> "连不上网关"
+        "not_approved" -> "电脑上没有批准"
+        "nobody_clicked" -> "电脑上没人点批准，换个码再试"
         "need_server_address" -> "先在设置里填网关地址"
         "cleartext_not_allowed" -> "明文只能连内网地址，请改用 wss:// 或内网地址"
         "no_token_issued" -> "被拒绝接入"
