@@ -25,6 +25,7 @@ import com.galaxy.wear.GalaxyWearApplication
 import com.galaxy.wear.auth.PairLeave
 import com.galaxy.wear.auth.PairingMessages
 import com.galaxy.wear.data.AIPConnectionState
+import com.galaxy.wear.network.AwayFromHome
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.cancel
@@ -388,6 +389,28 @@ fun SettingsScreen(
                     colors = ChipDefaults.primaryChipColors(),
                     modifier = Modifier.fillMaxWidth(0.9f)
                 )
+            }
+
+            // 只带手表出门也连得上：登录页在电脑上打开，手表这边点一下就行
+            item {
+                val step by app.awayFromHome.step.collectAsState()
+                AwayFromHome.text(step)?.let { text ->
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Chip(
+                        onClick = {
+                            when {
+                                step != AwayFromHome.Step.SIGN_IN && step != AwayFromHome.Step.WRONG_ACCOUNT -> Unit
+                                connectionState != AIPConnectionState.AUTHENTICATED ->
+                                    Toast.makeText(context, "先在家连上电脑", Toast.LENGTH_SHORT).show()
+                                else -> app.awayFromHome.signIn()
+                            }
+                        },
+                        label = { Text("出门也能连", style = MaterialTheme.typography.caption1) },
+                        secondaryLabel = { Text(text, style = MaterialTheme.typography.caption3) },
+                        colors = ChipDefaults.secondaryChipColors(),
+                        modifier = Modifier.fillMaxWidth(0.9f)
+                    )
+                }
             }
 
             // 解除配对：退出也是这块表自己的事。点一次变成「再点一次确认」，第二次才做。

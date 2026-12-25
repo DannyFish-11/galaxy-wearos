@@ -36,8 +36,9 @@ class PairingMessagesTest {
 
     @Test
     fun `a missing tailnet is explained and the home lan is reassured`() {
+        assertTrue(PairingMessages.tailnetNotice("no_headscale_url")!!.contains("出门也能连"))
         for (reason in listOf(
-            "no_headscale_url", "no_api_key", "api_key_rejected", "headscale_unreachable",
+            "no_api_key", "api_key_rejected", "headscale_unreachable",
             "headscale_error", "no_such_user", "desktop_not_on_tailnet",
         )) {
             val n = PairingMessages.tailnetNotice(reason)

@@ -72,7 +72,13 @@ class PairClaimClient(private val context: Context) {
      * 钥匙用掉就删([clearTailnetAuthKey]):之后手表凭自己的节点身份重连,
      * 留着一把已作废的钥匙只会在排障时误导人。
      */
-    data class TailnetJoin(val controlUrl: String, val pendingAuthKey: String?)
+    data class TailnetJoin(
+        val controlUrl: String,
+        val pendingAuthKey: String?,
+        /** Tailscale 官方的:没有钥匙,要人登录一次;[joined] 说登录过、身份还能用。 */
+        val signIn: Boolean = false,
+        val joined: Boolean = false,
+    )
 
     /** 接纳结果。[ok] 为 true 时 [token] 非空。 */
     data class ClaimResult(
@@ -326,6 +332,8 @@ class PairClaimClient(private val context: Context) {
             .remove(KEY_CANDIDATES)
             .remove(KEY_LAST_GOOD)
             .remove(KEY_TAILNET_CONTROL_URL)
+            .remove(KEY_TAILNET_SIGN_IN)
+            .remove(KEY_TAILNET_JOINED)
             .apply()
     }
 
@@ -358,7 +366,29 @@ class PairClaimClient(private val context: Context) {
     fun storedTailnetJoin(): TailnetJoin? {
         val url = plainPrefs.getString(KEY_TAILNET_CONTROL_URL, null)?.takeIf { it.isNotBlank() } ?: return null
         val key = encryptedPrefs.getString(KEY_TAILNET_AUTH_KEY, null)?.takeIf { it.isNotBlank() }
-        return TailnetJoin(url, key)
+        return TailnetJoin(
+            url, key, plainPrefs.getBoolean(KEY_TAILNET_SIGN_IN, false), plainPrefs.getBoolean(KEY_TAILNET_JOINED, false),
+        )
+    }
+
+    /** 官方账号:登录好了,或者登录过期了。 */
+    fun markTailnetJoined(joined: Boolean) {
+        plainPrefs.edit().putBoolean(KEY_TAILNET_JOINED, joined).apply()
+    }
+
+    /**
+     * 智能体随心跳回执说它现在怎么连(V2 `core/tailnet_self_join.way_in_for`):后来才登录 Tailscale、换了地址,
+     * 都不用重新配对。返回有没有变。
+     */
+    fun adoptWayIn(payload: JsonObject): Boolean {
+        val fresh = parseCandidates(payload["candidates"] as? JsonArray)
+        if (fresh.isEmpty() || storedToken() == null) return false
+        val signInAt = payload["sign_in"]?.jsonPrimitive?.contentOrNull.orEmpty()
+        val newServer = signInAt.isNotBlank() && storedTailnetJoin()?.controlUrl != signInAt
+        val moved = fresh != storedCandidates()
+        if (moved) persistCandidates(fresh)
+        if (newServer) persistTailnet(TailnetJoin(signInAt, null, signIn = true))
+        return moved || newServer
     }
 
     /** 钥匙已经用掉(手表已加入 tailnet)。 */
@@ -385,25 +415,28 @@ class PairClaimClient(private val context: Context) {
      */
     private fun persistTailnet(join: TailnetJoin?) {
         if (join == null) {
-            plainPrefs.edit().remove(KEY_TAILNET_CONTROL_URL).apply()
+            plainPrefs.edit().remove(KEY_TAILNET_CONTROL_URL).remove(KEY_TAILNET_SIGN_IN).remove(KEY_TAILNET_JOINED).apply()
             encryptedPrefs.edit().remove(KEY_TAILNET_AUTH_KEY).apply()
             return
         }
-        plainPrefs.edit().putString(KEY_TAILNET_CONTROL_URL, join.controlUrl).apply()
+        plainPrefs.edit().putString(KEY_TAILNET_CONTROL_URL, join.controlUrl)
+            .putBoolean(KEY_TAILNET_SIGN_IN, join.signIn).putBoolean(KEY_TAILNET_JOINED, join.joined).apply()
         encryptedPrefs.edit().putString(KEY_TAILNET_AUTH_KEY, join.pendingAuthKey.orEmpty()).apply()
     }
 
     private fun persist(token: String, candidates: List<Candidate>) {
         encryptedPrefs.edit().putString(KEY_GATEWAY_TOKEN, token).apply()
+        persistCandidates(candidates)
+        // 换了网关就把"上次通的那条"清掉 —— 留着会让下次先去试一条属于
+        // 旧网关的路径，白等一轮超时。
+        plainPrefs.edit().putString(KEY_LAST_GOOD, "").apply()
+    }
+
+    private fun persistCandidates(candidates: List<Candidate>) {
         val arr = candidates.joinToString(",", "[", "]") { c ->
             """{"kind":"${c.kind}","url":"${c.url}","priority":${c.priority}}"""
         }
-        plainPrefs.edit()
-            .putString(KEY_CANDIDATES, if (candidates.isEmpty()) "" else arr)
-            // 换了网关就把"上次通的那条"清掉 —— 留着会让下次先去试一条属于
-            // 旧网关的路径，白等一轮超时。
-            .putString(KEY_LAST_GOOD, "")
-            .apply()
+        plainPrefs.edit().putString(KEY_CANDIDATES, if (candidates.isEmpty()) "" else arr).apply()
     }
 
     private fun parseCandidates(arr: JsonArray?): List<Candidate> {
@@ -445,6 +478,8 @@ class PairClaimClient(private val context: Context) {
         const val KEY_CANDIDATES = "gateway_candidates_json"
         const val KEY_LAST_GOOD = "last_good_candidate_kind"
         const val KEY_TAILNET_CONTROL_URL = "tailnet_control_url"
+        const val KEY_TAILNET_SIGN_IN = "tailnet_sign_in"
+        const val KEY_TAILNET_JOINED = "tailnet_joined"
         const val KEY_TAILNET_LISTEN_PORT = "tailnet_listen_port"
 
         /** 一次性钥匙等价于"能以一台新设备的身份进你的 tailnet",进加密存储。 */

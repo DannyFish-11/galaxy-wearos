@@ -167,30 +167,71 @@ class GalaxyWearApplication : Application() {
     val tailnetState get() = tailnetDaemon.state
 
     /**
-     * 配过 tailnet(配对时网关给过 headscale 地址)且候选里有 tailnet 那条,就把转发
-     * 进程拉起来;否则停掉。重复调用无害。
+     * 进得了 tailnet(配对时给过 headscale 的钥匙,或者登录过 Tailscale)且候选里有 tailnet 那条,
+     * 就把转发进程拉起来;否则停掉。重复调用无害。
      */
     fun ensureTailnet() {
+        if (awayFromHome.signingIn) return
+        awayFromHome.refresh()
         val join = pairClaimClient.storedTailnetJoin()
-        val target = pairClaimClient.storedCandidates()
-            .firstNotNullOfOrNull { com.galaxy.wear.network.TailnetProtocol.targetOf(it.url) }
-        if (join == null || target == null) {
+        val spec = tailnetSpec()
+        if (spec == null || join == null || join.signIn && !join.joined) {
             tailnetDaemon.stop()
             return
         }
         tailnetDaemon.onJoined = { pairClaimClient.clearTailnetAuthKey() }
-        tailnetDaemon.ensureRunning(
-            com.galaxy.wear.network.TailnetDaemon.Spec(
-                controlUrl = join.controlUrl,
-                target = target,
-                hostname = com.galaxy.wear.network.TailnetProtocol.hostnameFor(
-                    DeviceIdProvider.getOrCreateDeviceId(this)
-                ),
-                listenPort = pairClaimClient.tailnetListenPort {
-                    com.galaxy.wear.network.TailnetProtocol.pickListenPort()
-                },
-                authKey = join.pendingAuthKey,
-            )
+        tailnetDaemon.ensureRunning(spec)
+    }
+
+    /** 出门也能连:差哪一步、用 Tailscale 账号登录。设置页看它。 */
+    val awayFromHome by lazy {
+        com.galaxy.wear.network.AwayFromHome(
+            scope = appScope,
+            node = object : com.galaxy.wear.network.AwayFromHome.Node {
+                override val state get() = tailnetDaemon.state
+                override fun signIn() { tailnetSpec()?.let { tailnetDaemon.ensureRunning(it.copy(signIn = true)) } }
+                override fun forget() = tailnetDaemon.forget()
+            },
+            now = ::awayStep,
+            send = { url ->
+                try {
+                    aipClient.sendSignIn(url)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w(TAG, "登录网址没交到电脑: ${e.message}")
+                }
+            },
+            reaches = com.galaxy.wear.network.TailnetProtocol::answers,
+            onSignedIn = { pairClaimClient.markTailnetJoined(true) },
+        )
+    }
+
+    private fun awayStep(): com.galaxy.wear.network.AwayFromHome.Step {
+        val join = pairClaimClient.storedTailnetJoin()
+        return when {
+            !isPaired() || !tailnetDaemon.available -> com.galaxy.wear.network.AwayFromHome.Step.UNAVAILABLE
+            tailnetSpec() == null -> com.galaxy.wear.network.AwayFromHome.Step.COMPUTER_FIRST
+            join?.signIn == true && !join.joined -> com.galaxy.wear.network.AwayFromHome.Step.SIGN_IN
+            else -> com.galaxy.wear.network.AwayFromHome.Step.READY
+        }
+    }
+
+    /** 往哪进、通到哪;没有会合服务器或电脑还没有内网地址时为 null。 */
+    private fun tailnetSpec(): com.galaxy.wear.network.TailnetDaemon.Spec? {
+        val join = pairClaimClient.storedTailnetJoin() ?: return null
+        val target = pairClaimClient.storedCandidates()
+            .firstNotNullOfOrNull { com.galaxy.wear.network.TailnetProtocol.targetOf(it.url) } ?: return null
+        return com.galaxy.wear.network.TailnetDaemon.Spec(
+            controlUrl = join.controlUrl,
+            target = target,
+            hostname = com.galaxy.wear.network.TailnetProtocol.hostnameFor(
+                DeviceIdProvider.getOrCreateDeviceId(this)
+            ),
+            listenPort = pairClaimClient.tailnetListenPort {
+                com.galaxy.wear.network.TailnetProtocol.pickListenPort()
+            },
+            authKey = join.pendingAuthKey,
         )
     }
 
@@ -370,6 +411,7 @@ class GalaxyWearApplication : Application() {
             if (savedUrl.isEmpty() || savedToken.isEmpty()) null
             else AIPClient.Attempt(nextConnectUrl(savedUrl), freshToken(savedToken))
         }
+        aipClient.onWayIn = { if (pairClaimClient.adoptWayIn(it)) ensureTailnet() }
         aipClient.onAuthRejected = { reason ->
             Log.w(TAG, "网关不认这块表的令牌($reason),需要重新配对")
             _needsRepair.value = true
@@ -489,6 +531,10 @@ class GalaxyWearApplication : Application() {
         ensureTailnet()
         appScope.launch {
             tailnetDaemon.state.collect { st ->
+                if (st == com.galaxy.wear.network.TailnetDaemon.State.NeedsLogin) { // 登录过期了,或者在账号里被移除了
+                    pairClaimClient.markTailnetJoined(false)
+                    awayFromHome.refresh()
+                }
                 if (st is com.galaxy.wear.network.TailnetDaemon.State.Ready &&
                     _connectionState.value.isTerminal
                 ) {
@@ -1043,7 +1089,9 @@ class GalaxyWearApplication : Application() {
                 Log.w(TAG, "解除配对时断开失败: ${e.message}")
             }
         }
-        tailnetDaemon.stop()
+        awayFromHome.cancel()
+        tailnetDaemon.forget()
+        awayFromHome.refresh()
         // 连接用的令牌就是配对得来的那枚时一并清掉；手填的静态令牌不是这次配对的，不动它。
         if (pairedToken != null && encryptedPrefs.getString(KEY_AUTH_TOKEN, "") == pairedToken) {
             encryptedPrefs.edit().remove(KEY_AUTH_TOKEN).apply()
@@ -1115,7 +1163,8 @@ class GalaxyWearApplication : Application() {
         val tailnet = when (val st = tailnetDaemon.state.value) {
             is com.galaxy.wear.network.TailnetDaemon.State.Ready -> "tailnet ${st.tailnetIp}"
             com.galaxy.wear.network.TailnetDaemon.State.Starting -> "tailnet 连接中"
-            com.galaxy.wear.network.TailnetDaemon.State.NeedsLogin -> "tailnet 需重新配对"
+            com.galaxy.wear.network.TailnetDaemon.State.NeedsLogin -> "tailnet 需重新登录"
+            is com.galaxy.wear.network.TailnetDaemon.State.Login -> "tailnet 等人登录"
             is com.galaxy.wear.network.TailnetDaemon.State.Failed -> "tailnet 失败:${st.message.take(40)}"
             is com.galaxy.wear.network.TailnetDaemon.State.Unavailable -> null
             com.galaxy.wear.network.TailnetDaemon.State.Off -> null

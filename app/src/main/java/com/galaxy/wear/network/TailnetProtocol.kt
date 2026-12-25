@@ -26,7 +26,7 @@ object TailnetProtocol {
     /** 打进 APK 的可执行文件名。必须以 lib 开头、.so 结尾,安装器才会把它解压进 nativeLibraryDir。 */
     const val BINARY_NAME = "libgalaxytailnet.so"
 
-    /** 退出码 3 = 没有节点身份也没有密钥,需要重新配对。与 tailnet/main.go 一致。 */
+    /** 退出码 3 = 身份不能用(没有、过期、被移除)也没有密钥,需要重新登录或配对。与 tailnet/main.go 一致。 */
     const val EXIT_NEEDS_LOGIN = 3
 
     private val json = Json { ignoreUnknownKeys = true }
@@ -35,6 +35,8 @@ object TailnetProtocol {
     sealed class Event {
         object Starting : Event()
         object NeedsLogin : Event()
+        /** 要人在浏览器里打开 [url] 登录(只在带 `--sign-in` 时)。 */
+        data class Login(val url: String) : Event()
         data class Ready(val listen: String, val tailnetIp: String, val target: String) : Event()
         data class Error(val message: String) : Event()
     }
@@ -46,6 +48,7 @@ object TailnetProtocol {
         return when (str("event")) {
             "starting" -> Event.Starting
             "needs_login" -> Event.NeedsLogin
+            "login" -> str("url").takeIf { it.isNotBlank() }?.let { Event.Login(it) }
             "ready" -> {
                 val listen = str("listen")
                 if (listen.isBlank()) null else Event.Ready(listen, str("tailnet_ip"), str("target"))
@@ -68,7 +71,8 @@ object TailnetProtocol {
         hostname: String,
         target: String,
         listenPort: Int,
-    ): List<String> = listOf(
+        signIn: Boolean = false,
+    ): List<String> = listOfNotNull(
         binary,
         "--state-dir", stateDir,
         "--control-url", controlUrl,
@@ -77,6 +81,7 @@ object TailnetProtocol {
         "--listen", "127.0.0.1:$listenPort",
         // Android 上本程序自己拿不到网卡与 DNS,必须先等 App 交过去。
         "--await-network",
+        "--sign-in".takeIf { signIn },
     )
 
     /** 节点在 tailnet 里的名字:可读、同一块表始终相同、不泄露完整设备 id。 */
@@ -125,6 +130,24 @@ object TailnetProtocol {
         if (readyListen.isNullOrBlank() || readyTarget != t) return null
         return viaLoopback(candidateUrl, readyListen)
     }
+
+    /** 经本机转发口问电脑一声(任何 HTTP 回答都算通)。刚进去时两边互相认得要几秒,多问几次。 */
+    suspend fun answers(listen: String): Boolean = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        val until = System.nanoTime() + REACH_WAIT_NS
+        while (System.nanoTime() < until) {
+            val ok = runCatching {
+                val c = java.net.URL("http://$listen/health").openConnection() as java.net.HttpURLConnection
+                c.connectTimeout = 5_000
+                c.readTimeout = 5_000
+                try { c.responseCode > 0 } finally { c.disconnect() }
+            }.getOrDefault(false)
+            if (ok) return@withContext true
+            kotlinx.coroutines.delay(500)
+        }
+        false
+    }
+
+    private const val REACH_WAIT_NS = 30_000_000_000L
 
     /** 100.64.0.0/10(CGNAT,tailnet 的 IPv4 段)或 fd7a:115c:a1e0::/48(Tailscale 的 IPv6 段)。 */
     fun isTailnetHost(host: String): Boolean {

@@ -38,8 +38,9 @@ object PairingMessages {
      */
     fun tailnetNotice(reason: String?): String? {
         if (reason.isNullOrEmpty()) return null
+        if (reason == "no_headscale_url") return "想出门也能连：在设置里点「出门也能连」。在家的局域网直连不受影响"
         val why = when (reason) {
-            "no_headscale_url", "no_api_key" -> "智能体那边还没配 headscale"
+            "no_api_key" -> "智能体那边还没配 headscale"
             "api_key_rejected" -> "智能体那边的 headscale 密钥已失效"
             "headscale_unreachable", "headscale_error" -> "智能体连不上 headscale"
             "no_such_user" -> "headscale 上没有对应用户"

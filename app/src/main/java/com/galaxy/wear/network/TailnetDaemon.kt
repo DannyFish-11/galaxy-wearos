@@ -51,7 +51,10 @@ class TailnetDaemon(
         object Starting : State()
         data class Ready(val listen: String, val tailnetIp: String, val target: String) : State()
 
-        /** 没有节点身份、也没有可用的钥匙 —— 需要重新配对拿一把。不会自动重试。 */
+        /** 要人在浏览器里打开 [url] 登录;隔久了网址会换。 */
+        data class Login(val url: String) : State()
+
+        /** 没有能用的身份、也没有钥匙 —— 需要重新登录(官方账号)或重新配对(headscale)。不会自动重试。 */
         object NeedsLogin : State()
         data class Failed(val message: String) : State()
     }
@@ -64,7 +67,12 @@ class TailnetDaemon(
         val listenPort: Int,
         /** 一次性钥匙;已经加入过就为 null(凭已存的节点身份重连)。 */
         val authKey: String?,
-    )
+        /** 有人等着登录:没身份也起来,报出登录网址。 */
+        val signIn: Boolean = false,
+    ) {
+        /** 只在第一次加入时有用的几样不算:加入之后参数没变就不用重启。 */
+        fun lasting() = copy(authKey = null, signIn = false)
+    }
 
     private val _state = MutableStateFlow<State>(State.Off)
     val state: StateFlow<State> = _state.asStateFlow()
@@ -79,6 +87,9 @@ class TailnetDaemon(
     /** 钥匙用掉(第一次到 ready)后回调 —— 调用方据此把钥匙从存储里删掉。 */
     var onJoined: (() -> Unit)? = null
 
+    /** 这块表跑得了(APK 里有对应 ABI 的可执行文件)。 */
+    val available: Boolean get() = binary.isFile
+
     private val binary: File
         get() = File(context.applicationInfo.nativeLibraryDir, TailnetProtocol.BINARY_NAME)
 
@@ -87,12 +98,12 @@ class TailnetDaemon(
 
     /**
      * 确保子进程按 [newSpec] 在跑。已经按同样的参数在跑就什么都不做
-     * (钥匙不参与比较:加入之后钥匙就没用了)。
+     * (钥匙、登录不参与比较:加入之后就没用了)。
      */
     fun ensureRunning(newSpec: Spec) {
         synchronized(lock) {
             val cur = spec
-            val same = cur != null && cur.copy(authKey = null) == newSpec.copy(authKey = null)
+            val same = cur?.lasting() == newSpec.lasting()
             if (same && supervisor?.isActive == true) return
             stopLocked()
             spec = newSpec
@@ -112,6 +123,12 @@ class TailnetDaemon(
             _state.value = State.Off
         }
         unregisterNetworkCallback()
+    }
+
+    /** 停下并丢掉存着的身份:换了服务器、登错账号、解除配对时。 */
+    fun forget() {
+        stop()
+        stateDir.deleteRecursively()
     }
 
     private fun stopLocked() {
@@ -152,6 +169,7 @@ class TailnetDaemon(
             hostname = s.hostname,
             target = s.target,
             listenPort = s.listenPort,
+            signIn = s.signIn,
         )
         val pb = ProcessBuilder(args)
         pb.environment().apply {
@@ -169,6 +187,10 @@ class TailnetDaemon(
         }
         val writer = BufferedWriter(OutputStreamWriter(p.outputStream, Charsets.UTF_8))
         synchronized(lock) {
+            if (spec !== s) { // 刚起来就被叫停了
+                p.destroy()
+                return -1
+            }
             process = p
             stdin = writer
         }
@@ -189,6 +211,7 @@ class TailnetDaemon(
                         if (!s.authKey.isNullOrBlank()) onJoined?.invoke()
                     }
                     is TailnetProtocol.Event.Error -> lastError = ev.message
+                    is TailnetProtocol.Event.Login -> _state.value = State.Login(ev.url)
                     TailnetProtocol.Event.NeedsLogin -> Unit
                     TailnetProtocol.Event.Starting -> _state.value = State.Starting
                     null -> Unit

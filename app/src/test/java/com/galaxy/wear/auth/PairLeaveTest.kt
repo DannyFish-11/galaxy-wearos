@@ -59,7 +59,7 @@ class PairLeaveTest {
         val unpair = app.substringAfter("suspend fun unpair()").substringBefore("fun disconnect()")
         assertTrue(unpair.contains("pairClaimClient.leave("))
         assertTrue(unpair.contains("aipClient.disconnect()"))
-        assertTrue(unpair.contains("tailnetDaemon.stop()"))
+        assertTrue("停掉转发,连同它在内网里的身份一起丢掉", unpair.contains("tailnetDaemon.forget()"))
         assertFalse("续期 / 退出都到不了本机转发口", unpair.contains("kind == \"tailscale\""))
         val settings = source("src/main/java/com/galaxy/wear/ui/screens/SettingsScreen.kt")
         assertTrue(settings.contains("app.unpair()"))

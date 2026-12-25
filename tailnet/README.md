@@ -4,7 +4,10 @@
 
 - 为什么是独立进程、为什么不用 Tailscale App：见 `main.go` 顶部。
 - 手表 App 怎么管它：`app/src/main/java/com/galaxy/wear/network/TailnetDaemon.kt`。
-- 钥匙从哪来：配对时由网关签发（v2 仓 `core/headscale_join.py`），一次性、10 分钟有效。
+- 怎么进网，二选一：
+  - Tailscale 官方账号（不用服务器）：`--sign-in` 时报出登录网址，App 交给电脑打开，见 `AwayFromHome.kt`；
+  - 自建 headscale：钥匙配对时由网关签发（v2 仓 `core/headscale_join.py`），一次性、10 分钟有效。
+- tsnet 的版本要和电脑、手机那两份一致，见 `go.mod`。
 
 ## 构建
 

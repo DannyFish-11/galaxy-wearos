@@ -13,11 +13,11 @@
 // 鉴权、重连一概不变 —— 它不需要知道自己走的是 tailnet。
 //
 // 数据是手表 ↔ 电脑端到端的 WireGuard；打洞成功就直连，打不通才经 DERP 中继
-// （仍然是端到端加密）。会合点是你自建的 headscale。
+// （仍然是端到端加密）。会合点是 Tailscale 官方的（免费账号登录），或者你自建的 headscale。
 //
 // 与 App 的约定（stdin / stdout 各一行一个 JSON）
 // ==============================================
-// 参数：--state-dir --control-url --hostname --target --listen [--await-network]
+// 参数：--state-dir --control-url --hostname --target --listen [--await-network] [--sign-in]
 // 环境变量：TS_AUTHKEY —— 一次性加入密钥，只在首次加入时需要；之后凭 state-dir
 // 里的节点身份重连。不走命令行参数，免得出现在进程列表里。
 //
@@ -34,7 +34,8 @@
 // stdout（本程序 → App）：
 //
 //	{"event":"starting"}
-//	{"event":"needs_login"}                                    —— 没有节点身份也没有密钥，退出码 3
+//	{"event":"needs_login"}                                    —— 身份不能用（没有、过期、被移除）也没有密钥，退出码 3
+//	{"event":"login","url":"https://…"}                        —— 只在 --sign-in 时：要人在浏览器里打开它登录
 //	{"event":"ready","tailnet_ip":"100.64.0.7","listen":"127.0.0.1:41234","target":"100.64.0.1:9000"}
 //	{"event":"error","message":"..."}                          —— 退出码 1
 package main
@@ -54,6 +55,8 @@ import (
 	"syscall"
 	"time"
 
+	"tailscale.com/client/local"
+	"tailscale.com/ipn"
 	"tailscale.com/tsnet"
 )
 
@@ -69,6 +72,7 @@ type config struct {
 	target       string
 	listen       string
 	awaitNetwork bool
+	signIn       bool
 	verbose      bool
 	upTimeout    time.Duration
 }
@@ -77,11 +81,12 @@ func parseFlags(args []string) (config, error) {
 	fs := flag.NewFlagSet("galaxy-tailnet", flag.ContinueOnError)
 	var c config
 	fs.StringVar(&c.stateDir, "state-dir", "", "节点身份与状态目录（App 私有目录）")
-	fs.StringVar(&c.controlURL, "control-url", "", "headscale 地址，如 https://hs.example.com")
+	fs.StringVar(&c.controlURL, "control-url", "", "会合服务器：https://controlplane.tailscale.com 或自建的 headscale")
 	fs.StringVar(&c.hostname, "hostname", "galaxy-watch", "本节点在 tailnet 里的名字")
 	fs.StringVar(&c.target, "target", "", "网关在 tailnet 里的地址，如 100.64.0.1:9000")
 	fs.StringVar(&c.listen, "listen", "127.0.0.1:0", "本机转发口（只许回环）")
 	fs.BoolVar(&c.awaitNetwork, "await-network", false, "先等 App 发来网卡/DNS 再启动（Android 上必须）")
+	fs.BoolVar(&c.signIn, "sign-in", false, "有人等着登录：报出登录网址，等人登录完")
 	fs.BoolVar(&c.verbose, "verbose", false, "把 tsnet 的内部日志打到 stderr（排障用）")
 	fs.DurationVar(&c.upTimeout, "up-timeout", 90*time.Second, "加入 tailnet 的最长等待")
 	if err := fs.Parse(args); err != nil {
@@ -152,9 +157,13 @@ func run(args []string, stdin io.Reader, out *emitter) error {
 
 	authKey := os.Getenv("TS_AUTHKEY")
 	os.Unsetenv("TS_AUTHKEY") // 读进来就从环境里拿掉，别再被子组件看到
-	if authKey == "" && !hasNodeState(c.stateDir) {
+	if authKey == "" && !c.signIn && !hasNodeState(c.stateDir) {
 		out.emit(map[string]any{"event": "needs_login"})
 		return exitCode(exitNeedsLogin)
+	}
+	if authKey != "" {
+		// 旧身份可能是别的服务器的、或者已被移除：给了钥匙就用钥匙，不然 tsnet 会丢开它。
+		os.Setenv("TSNET_FORCE_LOGIN", "1")
 	}
 	if err := os.MkdirAll(c.stateDir, 0o700); err != nil {
 		return fmt.Errorf("建状态目录失败：%w", err)
@@ -199,15 +208,46 @@ func run(args []string, stdin io.Reader, out *emitter) error {
 		}
 	}()
 
-	upCtx, upCancel := context.WithTimeout(ctx, c.upTimeout)
+	upCtx, giveUp := context.WithCancelCause(ctx)
+	defer giveUp(nil)
+	// 只限服务器多久要答话；人去登录要多久就多久。
+	late := time.AfterFunc(c.upTimeout, func() { giveUp(errors.New("会合服务器没有回应")) })
+	defer late.Stop()
+	lc, err := s.LocalClient()
+	if err != nil {
+		return err
+	}
+	needsLogin := make(chan struct{})
+	go watchLogin(upCtx, lc, func(url string) bool {
+		if url != "" && c.signIn {
+			late.Stop()
+			out.emit(map[string]any{"event": "login", "url": url})
+			return true
+		}
+		close(needsLogin)
+		giveUp(errors.New("身份不能用了"))
+		return false
+	})
+	lost := func() bool {
+		select {
+		case <-needsLogin:
+			out.emit(map[string]any{"event": "needs_login"})
+			return true
+		default:
+			return false
+		}
+	}
 	st, err := s.Up(upCtx)
-	upCancel()
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil // 是被叫停的，不是失败
 		}
-		return fmt.Errorf("加入 tailnet 失败：%w", err)
+		if lost() {
+			return exitCode(exitNeedsLogin)
+		}
+		return fmt.Errorf("加入 tailnet 失败：%w", errors.Join(err, context.Cause(upCtx)))
 	}
+	late.Stop()
 	env.attach(s)
 
 	ln, err := net.Listen("tcp", c.listen)
@@ -229,13 +269,43 @@ func run(args []string, stdin io.Reader, out *emitter) error {
 
 	fwd := &forwarder{dial: s.Dial, target: c.target, dialTimeout: 15 * time.Second}
 	go func() {
-		<-ctx.Done()
+		<-upCtx.Done()
 		ln.Close()
 	}()
-	if err := fwd.serve(ctx, ln); err != nil && ctx.Err() == nil {
+	err = fwd.serve(upCtx, ln)
+	if lost() {
+		return exitCode(exitNeedsLogin)
+	}
+	if err != nil && ctx.Err() == nil {
 		return err
 	}
 	return nil
+}
+
+// watchLogin：要人登录时把网址交给 login；进去之后身份又不能用了（过期、被移除）时交空的。
+// login 返回 false 就不再看。
+func watchLogin(ctx context.Context, lc *local.Client, login func(url string) bool) {
+	w, err := lc.WatchIPNBus(ctx, ipn.NotifyInitialState)
+	if err != nil {
+		return
+	}
+	defer w.Close()
+	in := false
+	for {
+		n, err := w.Next()
+		if err != nil {
+			return
+		}
+		if n.State != nil && *n.State == ipn.Running {
+			in = true
+		} else if n.State != nil && *n.State == ipn.NeedsLogin && in {
+			login("")
+			return
+		}
+		if n.BrowseToURL != nil && *n.BrowseToURL != "" && !login(*n.BrowseToURL) {
+			return
+		}
+	}
 }
 
 func signalContext() (context.Context, context.CancelFunc) {

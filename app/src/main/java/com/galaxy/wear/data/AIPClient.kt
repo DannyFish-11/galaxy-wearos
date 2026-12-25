@@ -173,6 +173,10 @@ class AIPClient(
     @Volatile
     var onAuthRejected: (reason: String) -> Unit = {}
 
+    /** 心跳回执里智能体说它现在怎么连。由 Application 设。 */
+    @Volatile
+    var onWayIn: (payload: JsonObject) -> Unit = {}
+
     /** 表上有、此刻做不了的动作 → 原因(进设备自述的 `unavailable`)。由 Application 设。 */
     @Volatile
     var memberUnavailable: () -> Map<String, String> = { emptyMap() }
@@ -550,6 +554,9 @@ class AIPClient(
         sendRawJson(WatchMember.stateFrame(deviceId, state.toJson(), timestampMs))
     }
 
+    /** 请智能体在电脑上打开登录页。 */
+    suspend fun sendSignIn(url: String) = sendRawJson(WatchMember.signInFrame(deviceId, url, System.currentTimeMillis()))
+
     /**
      * 向网关登记这块表并报告它能替智能体做的动作。失败不致命(连接还在,只是智能体暂时看不见这块表),
      * 记日志,下次重连再来。
@@ -643,6 +650,7 @@ class AIPClient(
                     // 每次(重)连都发 —— 网关那边的登记随连接而来,断开即作废。
                     scope.launch { registerAsMember() }
                 }
+                "heartbeat_ack" -> (json["payload"] as? JsonObject)?.let(onWayIn)
                 "device_register_ack" -> {
                     // 登记失败不会让连接断掉,但智能体会因此看不见这块表 —— 必须留一行能查的日志。
                     if (json["success"]?.jsonPrimitive?.booleanOrNull == false) {

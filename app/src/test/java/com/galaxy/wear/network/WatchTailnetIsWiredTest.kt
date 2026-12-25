@@ -41,6 +41,7 @@ class WatchTailnetIsWiredTest {
         // gofmt 会把冒号后的空格对齐,所以按正则比,不按字面。
         for (s in listOf(
             "\"event\":\\s*\"starting\"", "\"event\":\\s*\"needs_login\"", "\"event\":\\s*\"ready\"",
+            "\"event\":\\s*\"login\"", "\"url\":", "\"sign-in\"",
             "\"tailnet_ip\":", "\"listen\":", "\"target\":",
         )) assertTrue("tailnet/main.go 里找不到 $s —— 两边的约定漂了", Regex(s).containsMatchIn(go))
         assertTrue(go.contains("exitNeedsLogin = ${TailnetProtocol.EXIT_NEEDS_LOGIN}"))
@@ -54,6 +55,12 @@ class WatchTailnetIsWiredTest {
         // 中心按配对请求里声明的进网方式发一次性钥匙,不看设备类型(V2 core/routes/pairing._TAILNET_MODES)
         val claim = read("$app/auth/PairClaimClient.kt").substringAfter("PATH_CLAIM)").substringBefore("HTTP_TOO_MANY_REQUESTS")
         assertTrue("配对请求里没说 App 自己进 tailnet —— 中心不会发钥匙,出门就连不回来", claim.contains("put(\"tailnet\", \"embedded\")"))
+    }
+
+    @Test
+    fun `the end-to-end run plays the computer with the same network library`() {
+        val v = { f: String -> Regex("require tailscale\\.com (\\S+)").find(read(f))!!.groupValues[1] }
+        assertEquals("两份版本不一样就握不成手", v("tailnet/go.mod"), v("tailnet/e2e/go.mod"))
     }
 
     @Test
@@ -100,6 +107,15 @@ class WatchTailnetIsWiredTest {
         val login = src.substringAfter("fun loginWithToken(").substringBefore("\n    fun ")
         assertTrue("配完对没按新配置拉起 tailnet 进程", login.contains("ensureTailnet()"))
         assertTrue("钥匙用掉后没删", src.contains("pairClaimClient.clearTailnetAuthKey()"))
+    }
+
+    @Test
+    fun `the watch learns the computer's address from the heartbeat ack and can sign in from settings`() {
+        assertTrue(read("$app/data/AIPClient.kt").contains("\"heartbeat_ack\" -> (json[\"payload\"] as? JsonObject)?.let(onWayIn)"))
+        val src = read("$app/GalaxyWearApplication.kt")
+        assertTrue(src.contains("aipClient.onWayIn = { if (pairClaimClient.adoptWayIn(it)) ensureTailnet() }"))
+        assertTrue(src.contains("aipClient.sendSignIn("))
+        assertTrue(read("$app/ui/screens/SettingsScreen.kt").contains("app.awayFromHome.signIn()"))
     }
 
     @Test

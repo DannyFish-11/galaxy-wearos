@@ -189,6 +189,15 @@ internal object WatchMember {
         put("payload", buildJsonObject { put(DeviceState.KEY, state) })
     }
 
+    /** 手表上没有浏览器:要登录 Tailscale 时把网址放在心跳里交给智能体,由它在电脑上打开。 */
+    fun signInFrame(deviceId: String, url: String, nowMs: Long): JsonObject = buildJsonObject {
+        put("version", AIP_VERSION)
+        put("type", "heartbeat")
+        put("device_id", deviceId)
+        put("timestamp", nowMs)
+        put("payload", buildJsonObject { put("sign_in_url", url) })
+    }
+
     /**
      * `capability_report`:这台手表能替智能体做的动作([actions] 默认全报,实际调用方传 [reportable] 的结果)。
      *
