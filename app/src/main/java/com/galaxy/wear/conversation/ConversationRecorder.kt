@@ -29,8 +29,20 @@ class ConversationRecorder(
 
     private val lock = Any()
 
-    /** correlation_id → 这次提问的会话号。用 LinkedHashMap 保持插入序，便于丢最旧。 */
-    private val pendingQueries = LinkedHashMap<String, String>()
+    /** 一句还没等到回答的话。[lost]：问完连接断过，回答不会再从原路来，只能到电脑上那条对话里去找。 */
+    private data class Asked(val messageId: String, val conversationId: String, val lost: Boolean = false)
+
+    /** correlation_id → 那句提问。用 LinkedHashMap 保持插入序，便于丢最旧。 */
+    private val pendingQueries = LinkedHashMap<String, Asked>()
+
+    private val _waiting = kotlinx.coroutines.flow.MutableStateFlow(false)
+
+    /** 有话问出去了、还没等到回答。会话页据此显示「在想…」。 */
+    val waiting: kotlinx.coroutines.flow.StateFlow<Boolean> get() = _waiting
+
+    /** 等的那句回答到了（没做成时是一句说明）。由 Application 设：震一下，人没在看会话页就弹出来。 */
+    @Volatile
+    var onAnswer: (ConversationMessage) -> Unit = {}
 
     /**
      * 记一条用户说的话（语音输入、或通知上的快捷回复）。
@@ -52,10 +64,11 @@ class ConversationRecorder(
         )
         if (correlationId.isNotBlank()) {
             synchronized(lock) {
-                pendingQueries[correlationId] = conversationId
+                pendingQueries[correlationId] = Asked(message.id, conversationId)
                 while (pendingQueries.size > maxPendingQueries) {
                     pendingQueries.remove(pendingQueries.keys.first())
                 }
+                _waiting.value = true
             }
         }
         return if (store.append(message)) message else null
@@ -67,22 +80,61 @@ class ConversationRecorder(
      * 只有能和先前的提问配上对的才算对话内容；配不上的是设备命令结果，返回 null。
      *
      * @param replyText 回复正文（服务端放在 `payload.data.text` / `.response`）。
+     * @param error 没做成的原因；没有正文时要说出来，不然人一直在等。
      */
-    fun recordCommandResult(correlationId: String, replyText: String): ConversationMessage? {
+    fun recordCommandResult(correlationId: String, replyText: String, error: String = ""): ConversationMessage? {
         if (correlationId.isBlank()) return null
-        val conversationId = synchronized(lock) {
-            if (!pendingQueries.containsKey(correlationId)) return null
-            pendingQueries.remove(correlationId)
-        } ?: ""
-        if (replyText.isBlank()) return null
+        val asked = answered(correlationId) ?: return null
+        val failed = replyText.isBlank()
+        if (failed && error.isBlank()) return null
         val message = ConversationMessage(
             id = idFactory(),
-            conversationId = conversationId,
-            role = ConversationMessage.Role.ASSISTANT,
-            text = replyText,
+            conversationId = asked.conversationId,
+            role = if (failed) ConversationMessage.Role.SYSTEM else ConversationMessage.Role.ASSISTANT,
+            text = if (failed) "电脑那边没做成：$error" else replyText,
             timestampMs = clock(),
         )
-        return if (store.append(message)) message else null
+        if (!store.hasFromCenter(message) && !store.append(message)) return null
+        onAnswer(message)
+        return message
+    }
+
+    private fun answered(correlationId: String): Asked? = synchronized(lock) {
+        pendingQueries.remove(correlationId).also { _waiting.value = pendingQueries.isNotEmpty() }
+    }
+
+    /** 这句没发出去：不留在会话里，也不再等它的回答。 */
+    fun withdraw(correlationId: String) {
+        answered(correlationId)?.let { store.remove(it.messageId) }
+    }
+
+    /** 连接断了：正在等的回答不会再从原路来。 */
+    fun connectionLost() = synchronized(lock) { pendingQueries.replaceAll { _, asked -> asked.copy(lost = true) } }
+
+    /** 有回答要到电脑上那条对话里去找。 */
+    fun hasLostAnswers(): Boolean = synchronized(lock) { pendingQueries.values.any { it.lost } }
+
+    /** 找了很久也没有，不再等。 */
+    fun giveUpLostAnswers() = synchronized(lock) {
+        pendingQueries.values.removeAll { it.lost }
+        _waiting.value = pendingQueries.isNotEmpty()
+    }
+
+    /** 电脑上那条对话的最近几句来了：并进会话；断线时没收到的回答就在里面。 */
+    fun mergeFromCenter(lines: List<ConversationMessage>) {
+        val claimed = store.merge(lines)
+        val answers = synchronized(lock) {
+            pendingQueries.replaceAll { _, asked -> claimed[asked.messageId]?.let { asked.copy(messageId = it) } ?: asked }
+            val found = pendingQueries.filterValues { it.lost }.mapNotNull { (id, asked) ->
+                val at = lines.indexOfFirst { it.id == asked.messageId }
+                val answer = if (at < 0) null else lines.drop(at + 1).firstOrNull { it.role == ConversationMessage.Role.ASSISTANT }
+                answer?.let { id to it }
+            }
+            found.forEach { pendingQueries.remove(it.first) }
+            _waiting.value = pendingQueries.isNotEmpty()
+            found.map { it.second }
+        }
+        answers.forEach { onAnswer(it) }
     }
 
     /**
@@ -125,6 +177,15 @@ class ConversationRecorder(
 
     /** 清空会话历史。用户主动清除时用。 */
     fun clearHistory() = store.clear()
+
+    /** 忘掉这台电脑：它那条对话在手表上的副本一起走。 */
+    fun forget() {
+        synchronized(lock) {
+            pendingQueries.clear()
+            _waiting.value = false
+        }
+        store.wipe()
+    }
 
     /** 当前等待回复的提问数。给测试与诊断读。 */
     internal fun pendingCount(): Int = synchronized(lock) { pendingQueries.size }

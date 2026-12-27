@@ -58,4 +58,14 @@ class HomeStatusTest {
         }
         assertNotEquals(StatusVisual.BACKGROUND_ARGB, StatusVisual.argbLong(StatusTone.CONNECTED))
     }
+
+    @Test
+    fun `a watch that has never met a computer is told what to do`() {
+        val fresh = HomeStatus.of(AIPConnectionState.DISCONNECTED, false, 0, paired = false)
+        assertEquals("还没连电脑", fresh.label)
+        assertEquals("连接电脑", fresh.pair)
+        assertEquals("重新配对", HomeStatus.of(AIPConnectionState.ERROR, true, 0, paired = false).pair)
+        assertNull(HomeStatus.of(AIPConnectionState.DISCONNECTED, false, 0).pair)
+        assertNull(HomeStatus.of(AIPConnectionState.CONNECTING, false, 0, paired = false).pair)
+    }
 }

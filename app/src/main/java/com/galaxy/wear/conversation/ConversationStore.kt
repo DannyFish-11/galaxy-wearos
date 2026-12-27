@@ -41,6 +41,11 @@ class ConversationStore(
     interface Store {
         fun read(): List<ConversationMessage>
         fun write(messages: List<ConversationMessage>)
+
+        /** 人清除记录的那一刻。电脑上那份还在,早于它的话不再取回来。 */
+        var clearedAtMs: Long
+            get() = 0L
+            set(_) = Unit
     }
 
     private val lock = Any()
@@ -77,15 +82,7 @@ class ConversationStore(
 
         messages.add(message)
         // 乱序到达(补传)时按发生时间归位 —— 界面按时间读,不能靠到达顺序。
-        messages.sortBy { it.timestampMs }
-
-        while (messages.size > maxMessages) {
-            val dropped = messages.removeAt(0)
-            seenIds.remove(dropped.id)
-        }
-        val current = messages.toList()
-        store.write(current)
-        _snapshot.value = current
+        settle()
         true
     }
 
@@ -103,8 +100,76 @@ class ConversationStore(
         if (count <= 0) emptyList() else messages.takeLast(count)
     }
 
+    /**
+     * 把电脑上那条对话的最近几句并进来:电脑、手机上说过的,这里也看得到。
+     *
+     * 手表自己记过的那句(刚说完、刚收到时先记下的)和电脑上的是同一句,换成电脑那条,不留两份:同一个人、
+     * 同样的话、隔得不久,一条对一条。智能体只发给手表的通知不在那条对话里,照样留着。
+     *
+     * @return 手表自己记的哪一条 → 换成了电脑的哪一条
+     */
+    fun merge(lines: List<ConversationMessage>): Map<String, String> = synchronized(lock) {
+        val claimed = mutableMapOf<String, String>()
+        val before = messages.toList()
+        for (line in lines.sortedBy { it.timestampMs }) {
+            if (line.timestampMs <= store.clearedAtMs) continue
+            val known = messages.indexOfFirst { it.id == line.id }
+            if (known >= 0) {
+                messages[known] = line.copy(text = fuller(messages[known].text, line.text))
+                continue
+            }
+            val own = messages.indexOfFirst { !it.fromCenter && sameLine(it, line) }
+            if (own >= 0) {
+                claimed[messages[own].id] = line.id
+                seenIds.remove(messages[own].id)
+                messages[own] = line.copy(text = fuller(messages[own].text, line.text))
+            } else {
+                messages.add(line)
+            }
+            seenIds.add(line.id)
+        }
+        if (messages != before) settle()
+        claimed
+    }
+
+    /** 电脑上那条对话里已经有这句了吗(取最近几句时先到了)。 */
+    fun hasFromCenter(message: ConversationMessage): Boolean = synchronized(lock) {
+        messages.any { it.fromCenter && sameLine(it, message) }
+    }
+
+    /** 拿掉一条(没发出去的那句)。 */
+    fun remove(id: String) = synchronized(lock) {
+        if (seenIds.remove(id)) {
+            messages.removeAll { it.id == id }
+            settle()
+        }
+    }
+
+    private fun settle() {
+        messages.sortBy { it.timestampMs }
+        while (messages.size > maxMessages) seenIds.remove(messages.removeAt(0).id)
+        val current = messages.toList()
+        store.write(current)
+        _snapshot.value = current
+    }
+
+    private fun sameLine(own: ConversationMessage, line: ConversationMessage) = own.role == line.role &&
+        own.text.trim().take(SAME_CHARS) == line.text.trim().take(SAME_CHARS) &&
+        kotlin.math.abs(own.timestampMs - line.timestampMs) < SAME_WITHIN_MS
+
+    /** 电脑给的长句是截短的(结尾是 …);手表已经有整句就留整句。 */
+    private fun fuller(had: String, got: String) =
+        if (got.endsWith("…") && had.length > got.length && had.startsWith(got.dropLast(1))) had else got
+
+    /** 忘掉这台电脑时用:手表上那份跟着走,以后再配对照样取得回来。 */
+    fun wipe() = synchronized(lock) {
+        clear()
+        store.clearedAtMs = 0L
+    }
+
     /** 清空。用户主动清除历史时用。 */
     fun clear() = synchronized(lock) {
+        store.clearedAtMs = maxOf(System.currentTimeMillis(), messages.lastOrNull()?.timestampMs ?: 0L)
         messages.clear()
         seenIds.clear()
         store.write(emptyList())
@@ -119,5 +184,11 @@ class ConversationStore(
          * 而按每条平均 100 字算,总量在几十 KB 量级,对手表存储无压力。
          */
         const val DEFAULT_MAX_MESSAGES = 200
+
+        /** 认「同一句」只比开头这么多字:电脑给的长句是截短的。 */
+        private const val SAME_CHARS = 500
+
+        /** 两边的钟有偏差,一整轮也可能做上半天才记下。 */
+        private const val SAME_WITHIN_MS = 60 * 60 * 1000L
     }
 }

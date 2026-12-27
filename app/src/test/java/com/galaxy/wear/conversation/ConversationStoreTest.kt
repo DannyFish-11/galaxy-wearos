@@ -190,4 +190,50 @@ class ConversationStoreTest {
 
         assertEquals(listOf("m1", "m2"), ConversationStore(store).all().map { it.id })
     }
+
+    private class ClearingStore : ConversationStore.Store {
+        var rows: List<ConversationMessage> = emptyList()
+        override fun read() = rows
+        override fun write(messages: List<ConversationMessage>) { rows = messages }
+        override var clearedAtMs = 0L
+    }
+
+    private fun line(n: Int, at: Long, text: String = "第 $n 句") =
+        ConversationMessage(ConversationMessage.CENTER_ID + "s:$n", "", ConversationMessage.Role.USER, text, at)
+
+    @Test
+    fun `清除过的话不会又从电脑上取回来，之后说的照样来`() {
+        val disk = ClearingStore()
+        val store = ConversationStore(disk)
+        val later = System.currentTimeMillis() + 60_000
+        store.merge(listOf(line(1, 1_000), line(2, 2_000)))
+        store.clear()
+        store.merge(listOf(line(1, 1_000), line(2, 2_000), line(3, later)))
+        assertEquals(listOf("第 3 句"), store.all().map { it.text })
+        assertEquals("重启后也一样", listOf("第 3 句"), ConversationStore(disk).apply { merge(listOf(line(1, 1_000))) }.all().map { it.text })
+    }
+
+    @Test
+    fun `忘掉电脑再配对，对话还取得回来`() {
+        val store = ConversationStore(ClearingStore())
+        store.merge(listOf(line(1, 1_000)))
+        store.wipe()
+        assertTrue(store.all().isEmpty())
+        store.merge(listOf(line(1, 1_000)))
+        assertEquals(1, store.all().size)
+    }
+
+    @Test
+    fun `电脑事后改过的句子跟着改，截短的长句不顶掉手表上的整句`() {
+        val store = ConversationStore(ClearingStore())
+        store.merge(listOf(line(1, 1_000, "会议是三点")))
+        store.merge(listOf(line(1, 1_000, "会议是四点")))
+        assertEquals("会议是四点", store.all().single().text)
+
+        val whole = "长".repeat(3_000)
+        store.append(ConversationMessage("own", "", ConversationMessage.Role.USER, whole, 2_000))
+        store.merge(listOf(line(2, 2_100, "长".repeat(1_999) + "…")))
+        store.merge(listOf(line(2, 2_100, "长".repeat(1_999) + "…")))
+        assertEquals(listOf("会议是四点", whole), store.all().map { it.text })
+    }
 }

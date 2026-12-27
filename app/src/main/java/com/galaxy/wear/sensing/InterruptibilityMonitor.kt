@@ -51,6 +51,8 @@ class InterruptibilityMonitor(
     private val context: Context,
     private val scope: CoroutineScope,
     private val baselineStore: BaselineStore? = null,
+    /** 人抬腕看表了。 */
+    private val onLookedAt: () -> Unit = {},
 ) {
 
     /** 基线持久化钩子。做成接口是为了让监视器不直接依赖 EncryptedSharedPreferences。 */
@@ -92,6 +94,7 @@ class InterruptibilityMonitor(
         override fun onReceive(ctx: Context?, intent: Intent?) {
             if (intent?.action == Intent.ACTION_SCREEN_ON) {
                 lastInteractionAt = SystemClock.elapsedRealtime()
+                onLookedAt()
             }
         }
     }

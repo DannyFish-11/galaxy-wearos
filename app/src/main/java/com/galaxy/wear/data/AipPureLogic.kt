@@ -75,6 +75,37 @@ internal object AipPureLogic {
         if (sessionId.isNotBlank()) put("session_id", sessionId)
     }
 
+    /** 连着失败这么多次之后(约两三分钟),多半是电脑关着,不是网络抖了一下。 */
+    private const val QUICK_RECONNECTS = 6
+    private const val SLOW_RECONNECT_MS = 5 * 60 * 1000L
+
+    /**
+     * 第几次重连之前等多久。头几次照常快;电脑关着时放慢到 5 分钟一次,让手表睡得着。
+     * 人抬腕看表、打开 App、开口说话、换了网都会立刻再连,不用等这个时间。
+     */
+    internal fun reconnectDelayMs(attempt: Int): Long =
+        if (attempt < QUICK_RECONNECTS) com.ufo.galaxy.shared.protocol.ReconnectionConfig.computeDelay(attempt)
+        else SLOW_RECONNECT_MS
+
+    /** `conversation_recent` 的回包 → 电脑上那条对话的最近几句;不是这种回包为 null。认不出角色的跳过。 */
+    internal fun recentLines(data: JsonObject?): List<com.galaxy.wear.conversation.ConversationMessage>? {
+        val lines = data?.get("lines") as? JsonArray ?: return null
+        return lines.mapNotNull { it as? JsonObject }.mapNotNull { line ->
+            val role = when (line.text("role")) {
+                "user" -> com.galaxy.wear.conversation.ConversationMessage.Role.USER
+                "assistant" -> com.galaxy.wear.conversation.ConversationMessage.Role.ASSISTANT
+                else -> return@mapNotNull null
+            }
+            com.galaxy.wear.conversation.ConversationMessage(
+                id = com.galaxy.wear.conversation.ConversationMessage.CENTER_ID + (line.text("id") ?: return@mapNotNull null),
+                conversationId = "",
+                role = role,
+                text = line.text("text") ?: return@mapNotNull null,
+                timestampMs = (line["ts_ms"] as? JsonPrimitive)?.longOrNull ?: return@mapNotNull null,
+            )
+        }
+    }
+
     /**
      * DEVICE: 解析设备列表响应。
      *

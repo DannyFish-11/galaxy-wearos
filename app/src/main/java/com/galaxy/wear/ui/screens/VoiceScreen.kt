@@ -1,12 +1,5 @@
 package com.galaxy.wear.ui.screens
 
-import android.Manifest
-import android.content.pm.PackageManager
-import android.content.Intent
-import android.speech.RecognizerIntent
-import android.util.Log
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -26,13 +19,11 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.core.content.ContextCompat
 import androidx.wear.compose.material.*
 import com.galaxy.wear.GalaxyWearApplication
+import com.galaxy.wear.ui.rememberAsking
 import com.galaxy.wear.ui.theme.*
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
-import kotlinx.coroutines.launch
 
 /**
  * VoiceScreen — PR-UI-V2: Liquid Glass + Waveform + Glow Halo
@@ -44,28 +35,24 @@ import kotlinx.coroutines.launch
  *   - 动态波形（Canvas 竖条，正弦波动）
  *   - 呼吸光晕（outer glow animateFloat）
  *   - 扩散环（listening ring expand-fade）
- *   - 点一下说话 → 系统语音识别 → 发送 AIP
+ *   - 点一下说话 → 系统语音识别 → 交给智能体，到会话页等回答
  */
 @Composable
 fun VoiceScreen(
     isAmbient: Boolean = false,
+    /** 说完了，话已经交出去：去会话页等回答。 */
+    onAsked: () -> Unit,
     onBack: () -> Unit
 ) {
-    val context = LocalContext.current
-    val app = context.applicationContext as GalaxyWearApplication
-    val scope = rememberCoroutineScope()
+    val app = LocalContext.current.applicationContext as GalaxyWearApplication
 
     // ── States ──────────────────────────────────────────
-    var hasPermission by remember {
-        mutableStateOf(
-            ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO)
-                    == PackageManager.PERMISSION_GRANTED
-        )
-    }
     var isListening by remember { mutableStateOf(false) }
-    var transcript by remember { mutableStateOf("") }
-    var isSending by remember { mutableStateOf(false) }
     var statusText by remember { mutableStateOf(IDLE_HINT) }
+    val asking = rememberAsking(
+        onText = { app.ask(it); onAsked() },
+        onNothing = { isListening = false; statusText = "没听到，再点一下" },
+    )
 
     // Animated waveform time
     var waveTime by remember { mutableFloatStateOf(0f) }
@@ -79,57 +66,6 @@ fun VoiceScreen(
         }
     }
 
-    // Speech launcher
-    val speechLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.StartActivityForResult()
-    ) { result ->
-        if (!scope.isActive) return@rememberLauncherForActivityResult
-        isListening = false
-        if (result.resultCode == android.app.Activity.RESULT_OK) {
-            val results = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
-            val text = results?.firstOrNull() ?: ""
-            if (text.isNotEmpty()) {
-                transcript = text
-                statusText = "发送中..."
-                isSending = true
-                scope.launch {
-                    try {
-                        if (app.isAipClientReady()) {
-                            app.aipClient.sendVoiceQuery(text)
-                            statusText = "已发送"
-                            delay(1500)
-                            if (!isListening) {
-                                statusText = IDLE_HINT
-                                transcript = ""
-                            }
-                        } else {
-                            statusText = "服务未就绪"
-                        }
-                    } catch (e: Exception) {
-                        Log.e("VoiceScreen", "Send failed: ${e.message}")
-                        statusText = "发送失败"
-                    } finally {
-                        isSending = false
-                    }
-                }
-            } else {
-                statusText = "未识别"
-            }
-        } else {
-            statusText = if (result.resultCode == android.app.Activity.RESULT_CANCELED) "已取消" else "未识别"
-        }
-    }
-
-    // FIX: permission request path — previously, if RECORD_AUDIO was not granted
-    // the tap handler silently returned and there was NO way to grant the
-    // permission in-app, leaving the voice screen permanently dead.
-    val permissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        hasPermission = granted
-        statusText = if (granted) IDLE_HINT else "需要麦克风权限"
-    }
-
     // ── Main Layout ─────────────────────────────────────
     Box(
         modifier = Modifier
@@ -138,29 +74,10 @@ fun VoiceScreen(
             .pointerInput(Unit) {
                 detectTapGestures(
                     onPress = {
-                        if (isSending) return@detectTapGestures
-                        if (!hasPermission) {
-                            statusText = "请求麦克风权限..."
-                            permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                            return@detectTapGestures
-                        }
                         isListening = true
                         statusText = "聆听中..."
                         waveTime = 0f
-                        try {
-                            // RecognizerIntent 构造器私有,不能实例化;须用 Intent(ACTION)。
-                            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,
-                                    RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-                                putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
-                            }
-                            speechLauncher.launch(intent)
-                        } catch (e: Exception) {
-                            Log.e("VoiceScreen", "Speech launch failed: ${e.message}")
-                            isListening = false
-                            statusText = "语音识别不可用"
-                        }
+                        asking.speak()
                         tryAwaitRelease()
                     }
                 )
@@ -200,7 +117,7 @@ fun VoiceScreen(
 
         // ── Status text ────────────────────────────────
         Text(
-            text = if (transcript.isNotEmpty() && !isListening) transcript else statusText,
+            text = statusText,
             style = MaterialTheme.typography.body2,
             color = if (isListening) NebulaCyan else WhiteSecondary,
             textAlign = TextAlign.Center,

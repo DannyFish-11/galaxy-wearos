@@ -377,16 +377,16 @@ fun SettingsScreen(
             // 且网关默认说明文 ws，`wss://` 也握不上。地址靠「自动发现」或配对拿到，
             // 或者手填，不再给一键写入错地址的捷径。
 
-            // 配对入口。先用上面的「自动发现」或手填选好网关地址，再点此输入电脑上显示的配对码。
+            // 配对入口：同一个 Wi-Fi 里那一页自己找电脑；不在一个网络里才要先在上面填地址，再输配对码。
             item {
                 Spacer(modifier = Modifier.height(8.dp))
                 Chip(
                     onClick = onLogin,
                     label = {
-                        Text("与智能体配对", style = MaterialTheme.typography.caption1)
+                        Text("连接电脑", style = MaterialTheme.typography.caption1)
                     },
                     secondaryLabel = {
-                        Text("输入智能体给的配对码", style = MaterialTheme.typography.caption3)
+                        Text("同一个 Wi-Fi 里自动找到", style = MaterialTheme.typography.caption3)
                     },
                     colors = ChipDefaults.primaryChipColors(),
                     modifier = Modifier.fillMaxWidth(0.9f)

@@ -19,6 +19,13 @@ data class ConversationMessage(
     val text: String,
     val timestampMs: Long,
 ) {
+    /** 电脑上那条对话里的一句;否则是手表自己记的。 */
+    val fromCenter: Boolean get() = id.startsWith(CENTER_ID)
+
+    companion object {
+        const val CENTER_ID = "center:"
+    }
+
     /** 发话方。 */
     enum class Role {
         /** 用户说的(手表上的语音输入、通知里的快捷回复)。 */

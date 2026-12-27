@@ -73,6 +73,9 @@ android {
     buildTypes {
         release {
             signingConfig = signingConfigs.findByName("release")
+            // 通话库自带四种处理器的文件,手表只用得上 ARM 这两种;另外两种白占 25 MB,经 Wi-Fi 装到表上慢得多。
+            // 32 位留着:系统是 32 位的手表也装得上、在家能用,只是没有出门直连(tailnet 只编了 64 位)。
+            ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(

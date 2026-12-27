@@ -294,8 +294,8 @@ class GalaxyWearService : LifecycleService() {
 
         statusObserverJob = lifecycleScope.launch {
             try {
-                combine(app.connectionState, app.needsRepair) { state, repair ->
-                    HomeStatus.of(state, repair, pending = 0).label
+                combine(app.connectionState, app.needsRepair, app.paired) { state, repair, paired ->
+                    HomeStatus.of(state, repair, pending = 0, paired = paired).label
                 }.collectLatest { label ->
                     if (!isRunning) return@collectLatest
                     updateNotification("Galaxy — $label")
@@ -338,6 +338,8 @@ class GalaxyWearService : LifecycleService() {
                     app.encryptedPrefs.edit().putString(PREF_HR_BASELINE, encoded).apply()
                 }
             },
+            // 电脑关着时重连放得很慢;人抬腕了就现在看一眼它回来没有
+            onLookedAt = { app.reconnectNow(waiting = false) },
         )
         interruptibilityMonitor = monitor
         monitor.start()

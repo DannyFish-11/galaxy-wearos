@@ -17,6 +17,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Devices
+import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Settings
@@ -62,7 +63,7 @@ fun HomeScreen(
     onConversation: () -> Unit,
     onDevices: () -> Unit,
     onSettings: () -> Unit,
-    /** 令牌失效时的唯一出路：回到配对页。 */
+    /** 去配对页：还没连过电脑，或者令牌失效了。 */
     onRepair: () -> Unit = {},
     islandItems: List<com.galaxy.wear.ui.components.IslandItem> = emptyList(),
 ) {
@@ -148,13 +149,13 @@ fun HomeScreen(
                         .padding(top = 12.dp, bottom = 8.dp)
                         .fillMaxWidth(0.58f) // ← PR-CIRCULAR-FIX: stay inside round edges
                 ) {
-                    if (status.tone == StatusTone.NEEDS_REPAIR) {
+                    status.pair?.let { pair ->
                         CompactChip(
                             onClick = { triggerHaptic(context); onRepair() },
-                            label = { Text("重新配对", style = MaterialTheme.typography.caption2) },
+                            label = { Text(pair, style = MaterialTheme.typography.caption2) },
                             icon = {
                                 Icon(
-                                    imageVector = Icons.Default.LinkOff,
+                                    imageVector = if (status.tone == StatusTone.NEEDS_REPAIR) Icons.Default.LinkOff else Icons.Default.Link,
                                     contentDescription = null,
                                     modifier = Modifier.size(14.dp)
                                 )

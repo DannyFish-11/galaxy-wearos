@@ -3,6 +3,7 @@ package com.galaxy.wear.data
 import java.io.File
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -298,5 +299,28 @@ class AIPClientPureLogicTest {
         )
         return candidates.firstOrNull { it.isDirectory }
             ?: error("找不到 main 源根,试过:${candidates.map { it.absolutePath }}")
+    }
+
+    @Test
+    fun `the first reconnects are quick and then the watch is left to sleep`() {
+        val delays = (0..8).map { AipPureLogic.reconnectDelayMs(it) }
+        assertTrue(delays[0] <= 6_000)
+        assertTrue(delays.take(6).all { it <= 31_000 })
+        assertTrue(delays.drop(6).all { it == 300_000L })
+    }
+
+    @Test
+    fun `recent lines keep what a person can read and skip the rest`() {
+        val data = Json.parseToJsonElement(
+            """{"success":true,"lines":[
+              {"id":"s1:3","role":"user","text":"你好","ts_ms":1700000000000,"device_id":""},
+              {"id":"s1:4","role":"tool","text":"{}","ts_ms":1700000000001},
+              {"role":"assistant","text":"没有编号","ts_ms":1700000000002},
+              {"id":"s1:5","role":"assistant","text":"在","ts_ms":1700000000003}]}"""
+        ).jsonObject
+        val lines = AipPureLogic.recentLines(data)!!
+        assertEquals(listOf("center:s1:3", "center:s1:5"), lines.map { it.id })
+        assertTrue(lines.all { it.fromCenter })
+        assertNull("普通的回答不是这种回包", AipPureLogic.recentLines(Json.parseToJsonElement("""{"text":"好"}""").jsonObject))
     }
 }

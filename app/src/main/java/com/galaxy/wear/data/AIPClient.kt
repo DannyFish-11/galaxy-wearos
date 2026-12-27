@@ -373,6 +373,7 @@ class AIPClient(
             scheduleReconnect()
         } finally {
             heartbeatJob?.cancel()
+            conversationRecorder?.connectionLost()
             val endedHealthySession = connectMutex.withLock {
                 _session = null
                 val current = _connectionState.value
@@ -396,6 +397,11 @@ class AIPClient(
                 scheduleReconnect()
             }
         }
+    }
+
+    /** 人在等着用:失败次数从头算,接下来几次又快起来。 */
+    fun hurryReconnect() {
+        reconnectAttempt = 0
     }
 
     suspend fun disconnect() {
@@ -536,11 +542,28 @@ class AIPClient(
         // command_result 同时也是**设备命令**的结果,不配对就无从分辨哪条是对话。
         val correlationId = "cmd_${messageId.incrementAndGet()}"
         conversationRecorder?.recordUserQuery(transcript, correlationId = correlationId, conversationId = sessionId)
-        sendCommand(
-            "voice_query",
-            AipPureLogic.voiceQueryPayload(transcript, sessionId),
-            correlationId = correlationId,
-        )
+        try {
+            sendCommand(
+                "voice_query",
+                AipPureLogic.voiceQueryPayload(transcript, sessionId),
+                correlationId = correlationId,
+            )
+        } catch (e: Exception) {
+            conversationRecorder?.withdraw(correlationId) // 没发出去的话不留在会话里装作说过
+            throw e
+        }
+    }
+
+    /** 取电脑上那条对话的最近几句,回来就并进会话。没连着就算了,连上时会再取。 */
+    suspend fun syncConversation() {
+        if (_connectionState.value != AIPConnectionState.AUTHENTICATED) return
+        try {
+            sendCommand("conversation_recent", correlationId = "recent_${messageId.incrementAndGet()}")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(GalaxyWearApplication.TAG, "没取到电脑上的对话: ${e.message}")
+        }
     }
 
     /**
@@ -648,7 +671,10 @@ class AIPClient(
                     startHeartbeat()
                     // 认证通过后向网关登记并报能力:智能体靠这个才知道有这块表、能让它做什么。
                     // 每次(重)连都发 —— 网关那边的登记随连接而来,断开即作废。
-                    scope.launch { registerAsMember() }
+                    scope.launch {
+                        registerAsMember()
+                        syncConversation()
+                    }
                 }
                 "heartbeat_ack" -> (json["payload"] as? JsonObject)?.let(onWayIn)
                 "device_register_ack" -> {
@@ -683,12 +709,17 @@ class AIPClient(
                     val resultCorrelationId = json["correlation_id"]?.jsonPrimitive?.content ?: ""
                     // 服务端把语音回复的正文放在 data.text(兼容 data.response)。
                     // 只有能和先前的提问配上对的才算对话内容 —— 配不上的是设备命令结果。
+                    val data = json["data"] as? JsonObject
+                    AipPureLogic.recentLines(data)?.let { lines ->
+                        conversationRecorder?.mergeFromCenter(lines)
+                        return
+                    }
                     conversationRecorder?.let { rec ->
-                        val data = json["data"] as? JsonObject
                         val replyText = data?.get("text")?.jsonPrimitive?.contentOrNull
                             ?: data?.get("response")?.jsonPrimitive?.contentOrNull
                             ?: ""
-                        rec.recordCommandResult(resultCorrelationId, replyText)
+                        val error = data?.get("error")?.jsonPrimitive?.contentOrNull ?: "没有给回答"
+                        rec.recordCommandResult(resultCorrelationId, replyText, error)
                     }
                     emitMessage(AIPMessage(
                         type = MsgType.COMMAND_RESULT,
@@ -980,30 +1011,25 @@ class AIPClient(
         // ROUND-2-FIX: true exponential backoff — grow the attempt counter on
         // every consecutive failure right here (the previous growth site in the
         // job's catch was unreachable, pinning retries at a constant delay).
-        // computeDelay: 0→5s, 1→10s, 2→20s, ≥3→30s cap (+jitter).
+        // 0→5s, 1→10s, 2→20s, 30s…, 连着不通就放慢到 5 分钟(见 AipPureLogic.reconnectDelayMs)。
         val attempt = reconnectAttempt
         reconnectAttempt = (reconnectAttempt + 1).coerceAtMost(MAX_BACKOFF_ATTEMPT)
-        val actualDelay = ReconnectionConfig.computeDelay(attempt)
-
-        // W14-FIX: Acquire partial wake lock during reconnect to prevent CPU sleep
-        val wakeLock = try {
-            val powerManager = context.getSystemService(Context.POWER_SERVICE) as PowerManager
-            val wl = powerManager.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Galaxy:Reconnect")
-            wl.setReferenceCounted(false)
-            // ROUND-2-FIX: timeout must cover the backoff delay itself (was 10s,
-            // shorter than capped backoff delays, though Android auto-releases
-            // on timeout so this is belt-and-braces).
-            wl.acquire(actualDelay + 15 * 1000L)
-            wl
-        } catch (e: Exception) {
-            Log.w(GalaxyWearApplication.TAG, "Failed to acquire wake lock: ${e.message}")
-            null
-        }
+        val actualDelay = AipPureLogic.reconnectDelayMs(attempt)
 
         reconnectJob = scope.launch {
+            var wakeLock: PowerManager.WakeLock? = null
             try {
                 Log.i(GalaxyWearApplication.TAG, "Reconnect scheduled in ${actualDelay}ms (attempt ${attempt + 1})")
+                // 等的时候让手表睡:以前整段都握着唤醒锁,电脑关一夜,手表就醒一夜。只在真去连的那几秒握着。
                 delay(actualDelay)
+                wakeLock = try {
+                    (context.getSystemService(Context.POWER_SERVICE) as PowerManager)
+                        .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Galaxy:Reconnect")
+                        .apply { setReferenceCounted(false); acquire(CONNECT_AWAKE_MS) }
+                } catch (e: Exception) {
+                    Log.w(GalaxyWearApplication.TAG, "Failed to acquire wake lock: ${e.message}")
+                    null
+                }
                 if (isDisposed) return@launch
                 val current = _connectionState.value
                 if (current != AIPConnectionState.AUTHENTICATED && current != AIPConnectionState.CONNECTING) {
@@ -1133,6 +1159,9 @@ class AIPClient(
 
         /** Cap on the backoff attempt counter; delay is already capped at 30s by attempt 3. */
         private const val MAX_BACKOFF_ATTEMPT = 8
+
+        /** 去连一次最多让 CPU 醒这么久(TCP 10 秒 + 认证 10 秒)。 */
+        private const val CONNECT_AWAKE_MS = 20_000L
 
     }
 

@@ -166,4 +166,86 @@ class ConversationRecorderTest {
 
         assertEquals(3, store.conversation("c9").size)
     }
+
+    private fun center(n: Int, role: Role, text: String, at: Long) =
+        ConversationMessage(ConversationMessage.CENTER_ID + "s:$n", "", role, text, at)
+
+    @Test
+    fun `电脑上说的并进来，手表自己说的那句不出现两遍`() {
+        val (r, store) = recorder()
+        r.recordUserQuery("就按刚才那个办", correlationId = "cmd_1")
+        r.recordCommandResult("cmd_1", "办好了")
+        r.recordAgentMessage("记得喝水", messageId = "cmd_notify_1")
+
+        val lines = listOf(
+            center(4, Role.USER, "把图发给小王", 500), center(5, Role.ASSISTANT, "发了", 600),
+            center(6, Role.USER, "就按刚才那个办", 1_500), center(7, Role.ASSISTANT, "办好了", 1_600),
+        )
+        r.mergeFromCenter(lines)
+        r.mergeFromCenter(lines)
+
+        assertEquals(listOf("把图发给小王", "发了", "记得喝水", "就按刚才那个办", "办好了"), store.all().map { it.text })
+    }
+
+    @Test
+    fun `连着说两句一样的，两句都在`() {
+        val (r, store) = recorder()
+        r.recordUserQuery("好", correlationId = "cmd_1")
+        r.mergeFromCenter(listOf(center(1, Role.USER, "好", 1_100), center(2, Role.USER, "好", 1_200)))
+        assertEquals(2, store.all().size)
+    }
+
+    @Test
+    fun `先从对话里看到了回答，原路那份再到不重复，仍然告诉人一次`() {
+        val (r, store) = recorder()
+        val told = mutableListOf<String>()
+        r.onAnswer = { told += it.text }
+        r.recordUserQuery("几点了", correlationId = "cmd_1")
+        r.mergeFromCenter(listOf(center(1, Role.USER, "几点了", 1_100), center(2, Role.ASSISTANT, "三点", 1_200)))
+        assertTrue("原路还通着，等它来", r.waiting.value)
+        r.recordCommandResult("cmd_1", "三点")
+        assertEquals(listOf("三点"), told)
+        assertEquals(2, store.all().size)
+        assertEquals(false, r.waiting.value)
+    }
+
+    @Test
+    fun `问完断了线，回答从对话里找回来并告诉人`() {
+        val (r, _) = recorder()
+        val told = mutableListOf<String>()
+        r.onAnswer = { told += it.text }
+        r.recordUserQuery("帮我订会议室", correlationId = "cmd_1")
+        r.connectionLost()
+
+        r.mergeFromCenter(listOf(center(1, Role.USER, "帮我订会议室", 1_100)))
+        assertTrue("还没做完", r.hasLostAnswers())
+        val done = listOf(center(1, Role.USER, "帮我订会议室", 1_100), center(2, Role.ASSISTANT, "订好了", 9_000))
+        r.mergeFromCenter(done)
+        r.mergeFromCenter(done)
+
+        assertEquals(listOf("订好了"), told)
+        assertEquals(false, r.hasLostAnswers())
+        assertEquals(false, r.waiting.value)
+    }
+
+    @Test
+    fun `没做成也要说出来，不让人一直等`() {
+        val (r, store) = recorder()
+        val told = mutableListOf<Role>()
+        r.onAnswer = { told += it.role }
+        r.recordUserQuery("你好", correlationId = "cmd_1")
+        r.recordCommandResult("cmd_1", "", error = "模型没接上")
+        assertEquals(listOf(Role.SYSTEM), told)
+        assertTrue(store.all().last().text.contains("模型没接上"))
+        assertEquals(false, r.waiting.value)
+    }
+
+    @Test
+    fun `没发出去的话不留在会话里`() {
+        val (r, store) = recorder()
+        r.recordUserQuery("关灯", correlationId = "cmd_1")
+        r.withdraw("cmd_1")
+        assertTrue(store.all().isEmpty())
+        assertEquals(false, r.waiting.value)
+    }
 }

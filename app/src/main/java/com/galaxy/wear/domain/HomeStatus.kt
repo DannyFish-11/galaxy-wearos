@@ -24,14 +24,18 @@ data class HomeStatus(
     val label: String,
     /** 在等人处理的事（待回答的决策、未读消息）的条数。 */
     val pending: Int,
+    /** 要去配对页做的那件事（首页按钮上的字）；不用配对就没有。 */
+    val pair: String? = null,
 ) {
     /** 第二行小字；没有事在等就没有。 */
     val detail: String? get() = if (pending > 0) "$pending 条待处理" else null
 
     companion object {
-        fun of(state: AIPConnectionState, needsRepair: Boolean, pending: Int): HomeStatus {
+        /** [paired]：手里有能连电脑的凭据。没有的话「未连接」说了等于没说，真正要做的是去连一台。 */
+        fun of(state: AIPConnectionState, needsRepair: Boolean, pending: Int, paired: Boolean = true): HomeStatus {
             val p = pending.coerceAtLeast(0)
-            if (needsRepair) return HomeStatus(StatusTone.NEEDS_REPAIR, "需要重新配对", p)
+            if (needsRepair) return HomeStatus(StatusTone.NEEDS_REPAIR, "需要重新配对", p, pair = "重新配对")
+            if (!paired && state.isTerminal) return HomeStatus(StatusTone.OFFLINE, "还没连电脑", p, pair = "连接电脑")
             return when (state) {
                 AIPConnectionState.AUTHENTICATED -> HomeStatus(StatusTone.CONNECTED, "已连接", p)
                 AIPConnectionState.CONNECTED,

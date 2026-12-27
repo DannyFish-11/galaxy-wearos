@@ -78,8 +78,8 @@ class TheWatchHasNoThreeStateTest {
     fun `a watch that needs pairing again can get there from the home screen`() {
         val home = source("ui/screens/HomeScreen.kt")
         val main = source("MainActivity.kt")
-        assertTrue(home.contains("StatusTone.NEEDS_REPAIR"))
-        assertTrue("首页要有「重新配对」入口", home.contains("重新配对"))
+        assertTrue("首页要有去配对的入口(没配过、要重新配都走它)", home.contains("status.pair?.let"))
+        assertTrue("没配过对的表首页要知道自己没配过", main.contains("paired = paired"))
         assertTrue("入口要真的去配对页", main.contains("onRepair = { navController.navigate(\"auth\") }"))
     }
 

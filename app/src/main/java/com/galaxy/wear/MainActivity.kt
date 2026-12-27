@@ -109,6 +109,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        // 打开 App 就是要用:没连着现在就去连
+        (application as GalaxyWearApplication).reconnectNow(waiting = true)
         // 用户可能刚在系统设置里改了心率 / 计步权限
         (application as GalaxyWearApplication).refreshMemberActions()
         // 心率权限是服务起来之后才给的:从界面再起一次,把 health 类型补上(App 在后台时也测得到心率)
@@ -162,7 +164,8 @@ class MainActivity : ComponentActivity() {
                 val connection by app.connectionState.collectAsState()
                 val needsRepair by app.needsRepair.collectAsState()
                 val islandItems by app.islandItems.collectAsState()
-                val homeStatus = HomeStatus.of(connection, needsRepair, pending = islandItems.size)
+                val paired by app.paired.collectAsState()
+                val homeStatus = HomeStatus.of(connection, needsRepair, pending = islandItems.size, paired = paired)
                 // W4-FIX: Read ambient state to control animations
                 val ambient by isAmbient
 
@@ -198,6 +201,8 @@ class MainActivity : ComponentActivity() {
                         composable("voice") {
                             VoiceScreen(
                                 isAmbient = ambient,
+                                // 说完就到会话页等回答,在那里接着说
+                                onAsked = { navController.navigate("conversation") { popUpTo("home") } },
                                 onBack = { navController.popBackStack() }
                             )
                         }
@@ -212,10 +217,7 @@ class MainActivity : ComponentActivity() {
                         // 会话记录。手表此前是一次性的:说一句答一句,答完就没了 ——
                         // 这一屏是唯一能回答"它刚才说什么来着"的地方。
                         composable("conversation") {
-                            ConversationScreen(
-                                isAmbient = ambient,
-                                onBack = { navController.popBackStack() }
-                            )
+                            ConversationScreen(isAmbient = ambient)
                         }
                         composable("settings") {
                             SettingsScreen(

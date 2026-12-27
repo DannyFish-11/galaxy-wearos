@@ -39,6 +39,7 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
@@ -78,6 +79,14 @@ class GalaxyWearApplication : Application() {
         private const val MAX_RECONNECT_ATTEMPTS = 20
         /** 到达上限后，网络事件触发的自动重连降为最多这么久一次（而不是永久放弃）。 */
         private const val SLOW_RECONNECT_INTERVAL_MS = 10L * 60 * 1000
+
+        /** 开口说话时没连着,最多等这么久去连(够换两三条路)。 */
+        private const val ASK_CONNECT_WAIT_MS = 25_000L
+        private const val LOOK_RECONNECT_INTERVAL_MS = 60_000L
+
+        /** 断线时没收到的回答,重连后隔多久去对话里看一眼、最多找多久。 */
+        private const val LOST_ANSWER_CHECK_MS = 10_000L
+        private const val LOST_ANSWER_GIVE_UP_MS = 15L * 60 * 1000
 
         /** 多久看一次配对令牌该不该续。 */
         private const val TOKEN_CHECK_INTERVAL_MS = 30L * 60 * 1000
@@ -124,6 +133,66 @@ class GalaxyWearApplication : Application() {
      */
     lateinit var conversationRecorder: com.galaxy.wear.conversation.ConversationRecorder
         private set
+
+    /** 会话页正亮着。 */
+    @Volatile
+    var conversationOnScreen = false
+
+    /** 正在往外发的那句话。[failed]:没连上电脑,没发出去。 */
+    data class Outgoing(val text: String, val failed: Boolean = false)
+
+    private val _outgoing = MutableStateFlow<Outgoing?>(null)
+    val outgoing: StateFlow<Outgoing?> = _outgoing.asStateFlow()
+
+    /**
+     * 把一句话交给智能体。没连着就先去连,[ASK_CONNECT_WAIT_MS] 内连不上就说没发出去,由人决定要不要再发 ——
+     * 不攒着等连上自动补发:隔了半天才执行的「关灯」不是人要的。
+     */
+    fun ask(text: String) {
+        if (!isAipClientReady() || !_paired.value || _needsRepair.value) { // 等也等不来
+            _outgoing.value = Outgoing(text, failed = true)
+            return
+        }
+        _outgoing.value = Outgoing(text)
+        appScope.launch {
+            val sent = try {
+                if (_connectionState.value != AIPConnectionState.AUTHENTICATED) reconnectNow(waiting = true)
+                kotlinx.coroutines.withTimeoutOrNull(ASK_CONNECT_WAIT_MS) {
+                    _connectionState.first { it == AIPConnectionState.AUTHENTICATED }
+                    aipClient.sendVoiceQuery(text)
+                    true
+                } ?: false
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "没发出去: ${e.message}")
+                false
+            }
+            _outgoing.value = if (sent) null else Outgoing(text, failed = true)
+        }
+    }
+
+    fun dropOutgoing() {
+        _outgoing.value = null
+    }
+
+    /**
+     * 没连着就现在去连,不等下一次重连。[waiting]:人在等着用(打开 App、开口说话),接下来几次也快些;
+     * 只是抬腕看一眼的,一分钟最多连一次。
+     */
+    fun reconnectNow(waiting: Boolean) {
+        if (!isAipClientReady() || _needsRepair.value || !_connectionState.value.isTerminal) return
+        val url = encryptedPrefs.getString(KEY_SERVER_URL, "").orEmpty()
+        val token = encryptedPrefs.getString(KEY_AUTH_TOKEN, "").orEmpty()
+        if (url.isBlank() || token.isBlank()) return
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (!waiting && now - lastLookedReconnectMs < LOOK_RECONNECT_INTERVAL_MS) return
+        lastLookedReconnectMs = now
+        if (waiting) aipClient.hurryReconnect()
+        connect(nextConnectUrl(url), token)
+    }
+
+    private var lastLookedReconnectMs = -LOOK_RECONNECT_INTERVAL_MS
 
     /** Safe check before accessing [aipClient] to avoid UninitializedPropertyAccessException. */
     fun isAipClientReady(): Boolean = ::aipClient.isInitialized
@@ -367,6 +436,19 @@ class GalaxyWearApplication : Application() {
             )
         )
 
+        conversationRecorder.onAnswer = { answer ->
+            // 人就在会话页看着:震一下;没在看(放下手、去了别的页):弹出来,从通知里也能接着说
+            if (conversationOnScreen) triggerHaptic(this, HapticType.MESSAGE_ARRIVAL)
+            else WatchNotifications.showAgentMessageNotification(
+                context = this,
+                text = answer.text,
+                title = "",
+                messageId = answer.id,
+                conversationId = answer.conversationId,
+                replyExpected = true,
+            )
+        }
+
         // 今天的步数要从早上就开始记,不能等智能体问起才开始(那时起点就是「现在」)
         runCatching { stepTracker.ensureStarted() }.onFailure { Log.w(TAG, "计步没能开始: ${it.message}") }
 
@@ -440,6 +522,7 @@ class GalaxyWearApplication : Application() {
                     }
                     // 认证通过后顺手把令牌养新：之后的重连要用它，而过期了就只能重新配对。
                     if (state == AIPConnectionState.AUTHENTICATED) {
+                        lookForLostAnswers()
                         appScope.launch {
                             val saved = encryptedPrefs.getString(KEY_AUTH_TOKEN, "").orEmpty()
                             if (saved.isNotEmpty()) freshToken(saved)
@@ -948,6 +1031,21 @@ class GalaxyWearApplication : Application() {
         }
     }
 
+    private var lostAnswers: kotlinx.coroutines.Job? = null
+
+    /** 问完就断了线:那一轮在电脑上照样做完,回答记在对话里。重连后去那里找,找到就和平常一样告诉人。 */
+    private fun lookForLostAnswers() {
+        if (lostAnswers?.isActive == true || !conversationRecorder.hasLostAnswers()) return
+        lostAnswers = appScope.launch {
+            kotlinx.coroutines.withTimeoutOrNull(LOST_ANSWER_GIVE_UP_MS) {
+                while (conversationRecorder.hasLostAnswers()) {
+                    delay(LOST_ANSWER_CHECK_MS)
+                    aipClient.syncConversation()
+                }
+            } ?: conversationRecorder.giveUpLostAnswers()
+        }
+    }
+
     // ── 配对令牌的续期 ───────────────────────────────────────────────────
 
     private val _needsRepair = MutableStateFlow(false)
@@ -1004,6 +1102,7 @@ class GalaxyWearApplication : Application() {
             Log.w(TAG, "Connection already in progress")
             return
         }
+        _paired.value = true
         // Guard against uninitialized aipClient (WARNING-7)
         if (!isAipClientReady()) {
             Log.e(TAG, "Cannot connect — AIPClient not initialized")
@@ -1066,6 +1165,13 @@ class GalaxyWearApplication : Application() {
         }
     }
 
+    private val _paired by lazy { MutableStateFlow(hasCredentials()) }
+
+    /** 手里有能连电脑的凭据(配对得来的,或者在设置里手填的)。没有的话首页给「连接电脑」。 */
+    val paired: StateFlow<Boolean> get() = _paired
+
+    private fun hasCredentials() = !encryptedPrefs.getString(KEY_AUTH_TOKEN, "").isNullOrBlank() || isPaired()
+
     /** 这块表现在配着对（存着配对得来的令牌）。设置页据此显示「解除配对」。 */
     fun isPaired(): Boolean = pairClaimClient.storedToken() != null
 
@@ -1096,6 +1202,9 @@ class GalaxyWearApplication : Application() {
         if (pairedToken != null && encryptedPrefs.getString(KEY_AUTH_TOKEN, "") == pairedToken) {
             encryptedPrefs.edit().remove(KEY_AUTH_TOKEN).apply()
         }
+        _paired.value = hasCredentials()
+        // 会话页是那台电脑上对话的副本,跟着这台电脑一起忘掉(电脑上那份不动)
+        conversationRecorder.forget()
         _needsRepair.value = false
         return outcome
     }

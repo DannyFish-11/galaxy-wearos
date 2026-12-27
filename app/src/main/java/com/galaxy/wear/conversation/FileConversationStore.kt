@@ -49,6 +49,14 @@ class FileConversationStore(private val file: File) : ConversationStore.Store {
         }
     }
 
+    private val cleared = File(file.parentFile, "${file.name}.cleared")
+
+    override var clearedAtMs: Long
+        get() = runCatching { cleared.readText().toLong() }.getOrDefault(0L)
+        set(value) {
+            runCatching { cleared.writeText(value.toString()) }.onFailure { Log.w(TAG, "清除记录的时间没存下：${it.message}") }
+        }
+
     override fun write(messages: List<ConversationMessage>) {
         try {
             file.parentFile?.mkdirs()

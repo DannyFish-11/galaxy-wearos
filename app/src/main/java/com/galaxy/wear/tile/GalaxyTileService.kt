@@ -60,6 +60,7 @@ class GalaxyTileService : TileService() {
             state = app.connectionState.value,
             needsRepair = app.needsRepair.value,
             pending = app.islandItems.value.size,
+            paired = app.paired.value,
         )
 
         val tile = TileBuilders.Tile.Builder()
