@@ -59,6 +59,13 @@ class TokenRenewalIsWiredTest {
     }
 
     @Test
+    fun `a paired watch connects without waiting for the last tap`() {
+        val ok = screen.substringAfter("if (r.ok) {").substringBefore("} else {")
+        assertTrue("手腕一放下「知道了」就没人点，连接不能挂在那一下上", ok.contains("\n                onPaired(address)"))
+        assertTrue(screen.contains("onClick = onDone,"))
+    }
+
+    @Test
     fun `only a token that came from pairing is renewed`() {
         val fresh = app.substringAfter("private suspend fun freshToken(")
         assertTrue(fresh.contains("pairClaimClient.storedToken() != connectToken"))

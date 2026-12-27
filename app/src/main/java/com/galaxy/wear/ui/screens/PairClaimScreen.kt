@@ -57,7 +57,8 @@ import kotlinx.coroutines.launch
  * 屏幕，输到一半看不见已输入的内容。
  *
  * @param serverUrl 设置里存着的网关地址；没找到电脑、要输短码时用它。
- * @param onPaired 参数是接上的那个地址 —— 之后就连它，不是设置里原来那个。
+ * @param onPaired 接上就调用，立刻开始连。参数是接上的那个地址 —— 之后就连它，不是设置里原来那个。
+ * @param onDone 这一页可以关了。
  */
 @Composable
 fun PairClaimScreen(
@@ -67,6 +68,7 @@ fun PairClaimScreen(
     deviceId: String,
     deviceName: String? = null,
     onPaired: (serverUrl: String) -> Unit,
+    onDone: () -> Unit,
     onCancelled: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
@@ -111,7 +113,8 @@ fun PairClaimScreen(
             busy = false
             if (r.ok) {
                 val why = PairingMessages.tailnetNotice(r.tailnetUnavailableReason)
-                if (why == null) onPaired(address) else notice = why
+                onPaired(address)  // 不等人点「知道了」：手腕一放下就没人点了
+                if (why == null) onDone() else notice = why
             } else {
                 // 失败原因分档：可重输 / 要等 / 网络问题 —— 下一步
                 // 该做的事完全不同，糊成一句"失败"等于没说。
@@ -158,7 +161,7 @@ fun PairClaimScreen(
                 )
                 Spacer(Modifier.height(8.dp))
                 Button(
-                    onClick = { onPaired(address) },
+                    onClick = onDone,
                     modifier = Modifier.size(width = 72.dp, height = 32.dp),
                 ) { Text("知道了", style = MaterialTheme.typography.caption2) }
                 return@Column

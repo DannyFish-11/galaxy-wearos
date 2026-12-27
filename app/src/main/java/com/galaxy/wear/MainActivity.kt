@@ -243,6 +243,8 @@ class MainActivity : ComponentActivity() {
                                     pairClaimClient.storedToken()?.let {
                                         app.loginWithToken(pairedWith, it)
                                     }
+                                },
+                                onDone = {
                                     navController.navigate("home") {
                                         popUpTo("home") { inclusive = true }
                                     }
