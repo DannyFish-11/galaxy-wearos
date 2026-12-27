@@ -21,6 +21,7 @@ import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import androidx.wear.compose.material.*
 import androidx.wear.input.RemoteInputIntentHelper
+import com.galaxy.wear.network.HoldWifi
 import com.galaxy.wear.GalaxyWearApplication
 import com.galaxy.wear.auth.PairLeave
 import com.galaxy.wear.auth.PairingMessages
@@ -76,6 +77,7 @@ fun SettingsScreen(
         }
     }
 
+    HoldWifi()
     var serverUrl by remember {
         mutableStateOf(prefs.getString("server_url", "") ?: "")
     }

@@ -24,6 +24,16 @@ class PairWaitTest {
     }
 
     @Test
+    fun `the number to compare is handed to the screen`() = runBlocking {
+        val asked = PairWait.Answer(202, buildJsonObject { put("pending", true); put("number", "4827") })
+        val script = ArrayDeque(listOf(asked, yes))
+        val shown = mutableListOf<String?>()
+        PairWait.untilAnswered({ shown += it }, againMs = 0) { script.removeFirst() }
+        assertEquals(listOf<String?>("4827"), shown)
+        assertEquals("凭码来的没有数字", null, waiting.number)
+    }
+
+    @Test
     fun `an answer that is there right away is not asked twice`() = runBlocking {
         var asks = 0
         assertEquals(yes, PairWait.untilAnswered({ error("没在等") }, againMs = 0) { asks++; yes })

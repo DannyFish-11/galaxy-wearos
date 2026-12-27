@@ -225,23 +225,23 @@ class MainActivity : ComponentActivity() {
                             )
                         }
                         // 设备接入界面。三仓统一到 /api/v1/pair/claim 之后，这里不再是
-                        // OAuth device flow —— 桌面出示短码，手表输进去，一次 HTTP 换回
-                        // 属于本表的令牌。不再需要"另一块屏幕"才能完成接入。
+                        // OAuth device flow —— 同一个 Wi-Fi 里点「连接」、两边核对数字；不在一个网络里输短码。
                         composable("auth") {
                             val serverUrl = app.encryptedPrefs.getString("server_url", "") ?: ""
                             PairClaimScreen(
                                 pairClaimClient = pairClaimClient,
                                 serverUrl = serverUrl,
+                                findComputer = app::findComputer,
                                 // 必须是连 WS 时自报的那个 id —— 令牌签给它，
                                 // 设备入口再拿令牌 subject 与它对一次。不一致就是
                                 // "已配对却连不上"。
                                 deviceId = DeviceIdProvider.getOrCreateDeviceId(app),
                                 deviceName = android.os.Build.MODEL,
-                                onPaired = {
+                                onPaired = { pairedWith ->
                                     // 令牌已由 PairClaimClient 落进 galaxy_auth；
                                     // 经 loginWithToken 桥到 connect 路径读取的那份配置并连上。
                                     pairClaimClient.storedToken()?.let {
-                                        app.loginWithToken(serverUrl, it)
+                                        app.loginWithToken(pairedWith, it)
                                     }
                                     navController.navigate("home") {
                                         popUpTo("home") { inclusive = true }

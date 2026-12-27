@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -25,6 +26,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.wear.compose.material.Button
@@ -34,6 +36,9 @@ import androidx.wear.compose.material.MaterialTheme
 import androidx.wear.compose.material.Text
 import com.galaxy.wear.auth.PairClaimClient
 import com.galaxy.wear.auth.PairingMessages
+import com.galaxy.wear.network.HoldWifi
+import com.ufo.galaxy.network.GatewayDiscovery
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
@@ -41,15 +46,8 @@ import kotlinx.coroutines.launch
  *
  * 用户要做的事
  * ============
- * 在桌面面板点「出示名片」，把那 6 位短码在这块表上输进来。就这一步。
- *
- * 换掉了什么
- * ==========
- * 此前是 OAuth 2.0 Device Flow：手表显示一个码，你得**去另一块屏幕上**打开一个
- * 网址、登录、输码、授权，手表这边最长轮询 30 分钟。也就是说「手表单独用」这件事
- * 在接入阶段就不成立 —— 必须先有手机或电脑。
- *
- * 现在反过来：桌面出示、手表领取。一次 HTTP，没有轮询，没有第二块屏幕。
+ * 同一个 Wi-Fi 里：打开这一页就找到电脑，点「连接」，两边数字对得上就在电脑上点「接入」。不用输任何东西。
+ * 不在同一个网络、或者没找到：输电脑上给的 6 位短码。
  *
  * 为什么敢让人在手表上输 6 个字符
  * ==============================
@@ -57,25 +55,73 @@ import kotlinx.coroutines.launch
  * `core/agent_card._CODE_ALPHABET`），就是为了能被口述、能在小屏上输。
  * 这里再配一个 5×6 的字符网格，不依赖系统键盘 —— 圆屏上的系统键盘会盖掉大半个
  * 屏幕，输到一半看不见已输入的内容。
+ *
+ * @param serverUrl 设置里存着的网关地址；没找到电脑、要输短码时用它。
+ * @param onPaired 参数是接上的那个地址 —— 之后就连它，不是设置里原来那个。
  */
 @Composable
 fun PairClaimScreen(
     pairClaimClient: PairClaimClient,
     serverUrl: String,
+    findComputer: suspend () -> GatewayDiscovery.Found?,
     deviceId: String,
     deviceName: String? = null,
-    onPaired: () -> Unit,
+    onPaired: (serverUrl: String) -> Unit,
     onCancelled: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
 
     var code by remember { mutableStateOf("") }
+    var withCode by remember { mutableStateOf(false) }
+    var found by remember { mutableStateOf<GatewayDiscovery.Found?>(null) }
     var busy by remember { mutableStateOf(false) }
-    // 网关收下了码，正等人在电脑上点「批准」
+    // 网关收下了，正等人在电脑上点「接入」；number 是要核对的数字（凭码来的没有）
     var waitingForClick by remember { mutableStateOf(false) }
+    var number by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     // 配对成功、但出门直连没开成时的说明：不直接跳走，让人看到原因
     var notice by remember { mutableStateOf<String?>(null) }
+
+    val address = found?.wsUrl ?: serverUrl
+
+    HoldWifi()
+
+    // 找到为止：人可能打开这一页之后才去开电脑、才连上 Wi-Fi；找到的那台连不上（换了地址）就重新找
+    LaunchedEffect(found == null) {
+        while (found == null) {
+            found = findComputer()
+            if (found == null) delay(LOOK_AGAIN_MS)
+        }
+    }
+
+    fun claim(withThisCode: String?) {
+        busy = true
+        error = null
+        scope.launch {
+            val r = pairClaimClient.claim(
+                serverUrl = address,
+                deviceId = deviceId,
+                deviceName = deviceName,
+                code = withThisCode,
+                nearby = withThisCode == null,
+                onWaiting = { waitingForClick = true; number = it },
+            )
+            waitingForClick = false
+            number = null
+            busy = false
+            if (r.ok) {
+                val why = PairingMessages.tailnetNotice(r.tailnetUnavailableReason)
+                if (why == null) onPaired(address) else notice = why
+            } else {
+                // 失败原因分档：可重输 / 要等 / 网络问题 —— 下一步
+                // 该做的事完全不同，糊成一句"失败"等于没说。
+                error = PairingMessages.claimErrorText(r.error)
+                if (r.error == "need_code") withCode = true
+                if (r.error == "network_error") found = null
+                code = ""
+            }
+        }
+    }
 
     Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colors.background)) {
         Column(
@@ -84,12 +130,18 @@ fun PairClaimScreen(
             verticalArrangement = Arrangement.Center,
         ) {
             if (busy) {
-                CircularProgressIndicator(modifier = Modifier.size(32.dp))
+                val shown = number
+                if (shown == null) {
+                    CircularProgressIndicator(modifier = Modifier.size(32.dp))
+                } else {
+                    Text(shown, style = MaterialTheme.typography.display1, fontFamily = FontFamily.Monospace)
+                }
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    if (waitingForClick) "在电脑上点一下「批准」" else "正在接入…",
+                    if (waitingForClick) PairingMessages.waitingText(shown) else "正在接入…",
                     style = MaterialTheme.typography.body2,
                     textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(horizontal = 16.dp),
                 )
                 return@Column
             }
@@ -106,9 +158,47 @@ fun PairClaimScreen(
                 )
                 Spacer(Modifier.height(8.dp))
                 Button(
-                    onClick = onPaired,
+                    onClick = { onPaired(address) },
                     modifier = Modifier.size(width = 72.dp, height = 32.dp),
                 ) { Text("知道了", style = MaterialTheme.typography.caption2) }
+                return@Column
+            }
+
+            if (!withCode) {
+                val computer = found
+                if (computer == null) CircularProgressIndicator(modifier = Modifier.size(28.dp))
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    if (computer == null) "正在找同一个 Wi-Fi 里的电脑" else computer.name ?: computer.host,
+                    style = if (computer == null) MaterialTheme.typography.body2 else MaterialTheme.typography.title3,
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                )
+                error?.let {
+                    Spacer(Modifier.height(4.dp))
+                    Text(it, style = MaterialTheme.typography.caption2, color = MaterialTheme.colors.error, textAlign = TextAlign.Center)
+                }
+                Spacer(Modifier.height(10.dp))
+                if (computer != null) {
+                    Button(onClick = { claim(null) }, modifier = Modifier.size(width = 96.dp, height = 40.dp)) {
+                        Text("连接", style = MaterialTheme.typography.button)
+                    }
+                    Spacer(Modifier.height(6.dp))
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Button(
+                        onClick = { withCode = true; error = null },
+                        colors = ButtonDefaults.secondaryButtonColors(),
+                        modifier = Modifier.size(width = 72.dp, height = 32.dp),
+                    ) { Text("用短码", style = MaterialTheme.typography.caption2) }
+                    Button(
+                        onClick = onCancelled,
+                        colors = ButtonDefaults.secondaryButtonColors(),
+                        modifier = Modifier.size(width = 56.dp, height = 32.dp),
+                    ) { Text("退", style = MaterialTheme.typography.caption2) }
+                }
                 return@Column
             }
 
@@ -165,30 +255,7 @@ fun PairClaimScreen(
                     // 不满 6 位就别让点：点了必然被服务端判无效，而每一次无效都会
                     // 记进那边按来源的节流，白白消耗重试额度。
                     enabled = code.length == 6,
-                    onClick = {
-                        busy = true
-                        error = null
-                        scope.launch {
-                            val r = pairClaimClient.claim(
-                                serverUrl = serverUrl,
-                                deviceId = deviceId,
-                                deviceName = deviceName,
-                                code = code,
-                                onWaiting = { waitingForClick = true },
-                            )
-                            waitingForClick = false
-                            busy = false
-                            if (r.ok) {
-                                val why = PairingMessages.tailnetNotice(r.tailnetUnavailableReason)
-                                if (why == null) onPaired() else notice = why
-                            } else {
-                                // 失败原因分档：可重输 / 要等 / 网络问题 —— 下一步
-                                // 该做的事完全不同，糊成一句"失败"等于没说。
-                                error = PairingMessages.claimErrorText(r.error)
-                                code = ""
-                            }
-                        }
-                    },
+                    onClick = { claim(code) },
                     modifier = Modifier.size(width = 72.dp, height = 32.dp),
                 ) { Text("接入", style = MaterialTheme.typography.caption2) }
 
@@ -201,6 +268,8 @@ fun PairClaimScreen(
         }
     }
 }
+
+private const val LOOK_AGAIN_MS = 1_500L
 
 /**
  * 短码字符网格。

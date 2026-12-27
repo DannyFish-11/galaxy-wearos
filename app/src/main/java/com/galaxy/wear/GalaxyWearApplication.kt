@@ -1128,20 +1128,17 @@ class GalaxyWearApplication : Application() {
      * Auto-discover gateway using mDNS (same Wi-Fi). Out-of-home reachability comes from the
      * candidates handed over at pairing, not from discovery.
      */
-    suspend fun discoverGateway(): String? {
-        // WARNING-9: Reuse cached discovery instances instead of creating new ones each call.
-        // 1. Try mDNS LAN discovery first (zero-config, fastest)
-        // CRITICAL-6: isWifiAvailable() relies on ConnectivityManager APIs that may behave
-        // differently on Android 10+; ensure proper permissions (ACCESS_NETWORK_STATE).
-        if (isWifiAvailable(this)) {
-            Log.i(TAG, "Discovery: trying mDNS LAN...")
-            // 2 秒保持手表侧原有的发现窗口 —— 共享类的默认值是 2.5 秒（手机首屏用户
-            // 已经在等，多半秒换成功率划算），手表上多等半秒更肉眼可见，不跟着改。
-            val lanUrl = gatewayDiscovery.discover(timeoutMs = MDNS_TIMEOUT_MS)?.wsUrl
-            if (lanUrl != null) {
-                Log.i(TAG, "Discovery: found via mDNS: $lanUrl")
-                return lanUrl
-            }
+    suspend fun discoverGateway(): String? = findComputer()?.wsUrl
+
+    /** 同一个 Wi-Fi 里的那台电脑：地址和它自己的名字。接入页拿它做「点一下就连」。 */
+    suspend fun findComputer(): GatewayDiscovery.Found? {
+        // 不先问「Wi-Fi 是不是当前网络、能不能上外网」：手表连着手机时当前网络是蓝牙，国内的 Wi-Fi 也常过不了
+        // 系统的联网验证 —— 那样问，电脑就在旁边也永远不去找。Wi-Fi 由打开着的页面叫醒（见 HoldWifi）。
+        // 2 秒保持手表侧原有的发现窗口 —— 共享类的默认值是 2.5 秒，手表上多等半秒更肉眼可见，不跟着改。
+        val found = gatewayDiscovery.discover(timeoutMs = MDNS_TIMEOUT_MS)
+        if (found != null) {
+            Log.i(TAG, "Discovery: found via mDNS: ${found.wsUrl}")
+            return found
         }
 
         // 手表上没有「Tailscale 网段扫描」这一步：它进 tailnet 靠 App 里的转发进程，不是系统 VPN，

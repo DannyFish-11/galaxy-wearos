@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import android.util.Log
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
+import com.ufo.galaxy.config.NearbyAsk
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.client.plugins.HttpTimeout
@@ -133,7 +134,9 @@ class PairClaimClient(private val context: Context) {
      * @param deviceId 本表连 WS 时自报的那个 id —— 令牌签给它。
      * @param code 面板上的 6 位短码（大小写不敏感）。与 [link] 二选一。
      * @param link 扫码得到的 `galaxy://pair?...` 链接。与 [code] 二选一。
-     * @param onWaiting 网关收下了，正等人在电脑上点「批准」。这时拿同一个码接着问，直到有结果（[PairWait]）。
+     * @param nearby 没有码，在同一个局域网里直接请求；只在 [code]、[link] 都没给时算数。
+     * @param onWaiting 网关收下了，正等人在电脑上点「接入」。这时拿同一份凭据接着问，直到有结果（[PairWait]）。
+     *   参数是要显示给人核对的数字；凭码来的没有。
      */
     suspend fun claim(
         serverUrl: String,
@@ -141,9 +144,11 @@ class PairClaimClient(private val context: Context) {
         deviceName: String? = null,
         code: String? = null,
         link: String? = null,
-        onWaiting: () -> Unit = {},
+        nearby: Boolean = false,
+        onWaiting: (number: String?) -> Unit = {},
     ): ClaimResult {
-        if (code.isNullOrBlank() && link.isNullOrBlank()) {
+        val ask = if (nearby && code.isNullOrBlank() && link.isNullOrBlank()) NearbyAsk.secret() else null
+        if (ask == null && code.isNullOrBlank() && link.isNullOrBlank()) {
             return ClaimResult(ok = false, error = "need_code_or_link")
         }
         if (deviceId.isBlank()) {
@@ -154,13 +159,15 @@ class PairClaimClient(private val context: Context) {
         val url = PairUrl.apiUrl(serverUrl, PATH_CLAIM)
             ?: return ClaimResult(ok = false, error = if (serverUrl.isBlank()) "need_server_address" else "cleartext_not_allowed")
         return try {
-            val answer = PairWait.untilAnswered(onWaiting) {
+            var asked = false
+            val answer = PairWait.untilAnswered({ asked = true; onWaiting(it) }) {
                 val response = httpClient.post(url) {
                     contentType(ContentType.Application.Json)
                     setBody(
                         buildJsonObject {
                             if (!code.isNullOrBlank()) put("code", code.trim().uppercase())
                             if (!link.isNullOrBlank()) put("link", link.trim())
+                            if (ask != null) put("ask", ask)
                             put("device_id", deviceId)
                             if (!deviceName.isNullOrBlank()) put("name", deviceName)
                             put("device_type", "wearos")
@@ -177,6 +184,10 @@ class PairClaimClient(private val context: Context) {
             }
 
             if (answer.waiting) return ClaimResult(ok = false, error = "nobody_clicked")
+            // 没问到人就被回绝：不在同一个局域网，或者那台电脑的版本还不认识这种请求 —— 都是改用码
+            if (ask != null && !asked && answer.status in listOf(HTTP_BAD_REQUEST, HTTP_FORBIDDEN)) {
+                return ClaimResult(ok = false, error = "need_code")
+            }
             if (answer.status == HTTP_FORBIDDEN && answer.body != null) return ClaimResult(ok = false, error = "not_approved")
             if (answer.status == HTTP_TOO_MANY_REQUESTS) {
                 // 服务端按来源节流猜错次数。**可恢复**，与"码不对"要分开报 ——
@@ -486,5 +497,6 @@ class PairClaimClient(private val context: Context) {
         const val KEY_TAILNET_AUTH_KEY = "tailnet_auth_key"
         private const val HTTP_TOO_MANY_REQUESTS = 429
         private const val HTTP_FORBIDDEN = 403
+        private const val HTTP_BAD_REQUEST = 400
     }
 }

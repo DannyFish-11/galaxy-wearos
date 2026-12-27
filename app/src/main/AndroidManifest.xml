@@ -6,6 +6,8 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <!-- 配对时把 Wi-Fi 叫醒去找同一个网络里的电脑（network/HoldWifi.kt） -->
+    <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
 
     <!-- Audio / Voice -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />

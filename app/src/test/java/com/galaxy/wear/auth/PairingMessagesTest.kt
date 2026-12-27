@@ -21,6 +21,13 @@ class PairingMessagesTest {
     }
 
     @Test
+    fun `waiting tells what to click and when to compare`() {
+        assertTrue(PairingMessages.waitingText(null).contains("「接入」"))
+        assertTrue(PairingMessages.waitingText("4827").let { "「接入」" in it && "数字" in it })
+        assertTrue(PairingMessages.claimErrorText("need_code").contains("配对码"))
+    }
+
+    @Test
     fun `the generic failure is only for a code that is actually wrong`() {
         for (e in listOf(null, "", "claim_rejected", "something_new")) {
             assertEquals(e, "码无效或已过期", PairingMessages.claimErrorText(e))

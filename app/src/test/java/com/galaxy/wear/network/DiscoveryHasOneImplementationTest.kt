@@ -91,16 +91,14 @@ class DiscoveryHasOneImplementationTest {
     }
 
     @Test
-    fun `the wifi precheck survived the move`() {
-        // isWifiAvailable 原本长在 MdnsDiscovery 里，但它从来不是发现逻辑。
-        // 删掉旧类时如果把它一起删了，每次都会白花一个发现窗口去等一个没有 Wi-Fi 的网络。
-        val src = File(mainSourceRoot(), "com/galaxy/wear/network/WifiAvailability.kt").readText()
-        assertTrue("Wi-Fi 预检丢了", src.contains("fun isWifiAvailable("))
-        assertTrue(
-            "预检不再要求 NET_CAPABILITY_VALIDATED —— 连上但没通的 Wi-Fi 会被当成可用",
-            src.contains("NET_CAPABILITY_VALIDATED"),
-        )
+    fun `looking for the computer does not wait for wifi to reach the internet`() {
+        // 以前发现之前先要求「Wi-Fi 是当前网络、且过了系统的联网验证」：手表连着手机时当前网络是蓝牙、Wi-Fi 是关的，
+        // 国内的 Wi-Fi 又常过不了那个验证 —— 电脑就在旁边也永远不去找。现在由打开着的页面把 Wi-Fi 叫醒。
         val app = File(mainSourceRoot(), "com/galaxy/wear/GalaxyWearApplication.kt").readText()
-        assertTrue("发现前不再做 Wi-Fi 预检", app.contains("isWifiAvailable(this)"))
+        val find = app.substringAfter("suspend fun findComputer()").substringBefore("suspend fun ").substringBefore("fun getNetworkStatus")
+        assertFalse("发现又被联网检查挡住了", find.contains("isWifiAvailable"))
+        for (page in listOf("PairClaimScreen", "SettingsScreen")) {
+            assertTrue("$page 没有把 Wi-Fi 叫醒", File(mainSourceRoot(), "com/galaxy/wear/ui/screens/$page.kt").readText().contains("HoldWifi()"))
+        }
     }
 }

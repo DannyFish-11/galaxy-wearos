@@ -16,16 +16,21 @@ package com.galaxy.wear.auth
  */
 object PairingMessages {
 
+    /** 等人点的时候说什么；[number] 是要和电脑上核对的数字，凭码来的没有。 */
+    fun waitingText(number: String?): String =
+        if (number == null) "在电脑上点一下「接入」" else "电脑上也是这个数字，就在那边点「接入」"
+
     /** 接入失败时对人说的话。小屏，一句话，说清下一步。 */
     fun claimErrorText(error: String?): String = when (error) {
         "too_many_attempts" -> "错太多次，等几分钟"
         "network_error" -> "连不上网关"
-        "not_approved" -> "电脑上没有批准"
-        "nobody_clicked" -> "电脑上没人点批准，换个码再试"
+        "not_approved" -> "电脑上没有让它接入"
+        "nobody_clicked" -> "电脑上没人点「接入」，再试一次"
         "need_server_address" -> "先在设置里填网关地址"
         "cleartext_not_allowed" -> "明文只能连内网地址，请改用 wss:// 或内网地址"
         "no_token_issued" -> "被拒绝接入"
         "missing_device_id" -> "本机标识为空"
+        "need_code" -> "这里要用配对码"
         "need_code_or_link" -> "先输入短码"
         null, "", "claim_rejected" -> "码无效或已过期"
         else -> if (error.startsWith("bad_response")) "网关回应异常" else "码无效或已过期"
