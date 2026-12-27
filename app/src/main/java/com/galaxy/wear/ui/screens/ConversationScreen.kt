@@ -110,7 +110,10 @@ fun ConversationScreen(
     val newest = rows.lastOrNull()?.message
     LaunchedEffect(newest?.text, newest?.timestampMs, waiting, outgoing) {
         val last = listState.layoutInfo.totalItemsCount - 1
-        if (last >= 0 && (rows.isNotEmpty() || outgoing != null)) listState.animateScrollToItem(last)
+        if (last < 0 || (rows.isEmpty() && outgoing == null)) return@LaunchedEffect
+        // 没发出去的停在那句话上:停到底的话,「没发出去」和原因都被顶出屏幕了。它后面只有「在想…」和按钮。
+        val back = if (outgoing?.failed != true) 0 else if (waiting) 2 else 1
+        listState.animateScrollToItem((last - back).coerceAtLeast(0))
     }
 
     Scaffold(

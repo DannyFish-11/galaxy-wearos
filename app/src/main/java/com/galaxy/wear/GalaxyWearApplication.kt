@@ -26,6 +26,7 @@ import com.galaxy.wear.domain.AgentCommandExecutor
 import com.galaxy.wear.domain.AgentCommandParser
 import com.galaxy.wear.domain.WatchActionUnavailable
 import com.galaxy.wear.domain.WatchEffects
+import com.galaxy.wear.domain.handOver
 import com.galaxy.wear.data.WatchMember
 import com.galaxy.wear.sensing.BodyReadings
 import com.galaxy.wear.sensing.StepDay
@@ -155,19 +156,14 @@ class GalaxyWearApplication : Application() {
         }
         _outgoing.value = Outgoing(text)
         appScope.launch {
-            val sent = try {
-                if (_connectionState.value != AIPConnectionState.AUTHENTICATED) reconnectNow(waiting = true)
-                kotlinx.coroutines.withTimeoutOrNull(ASK_CONNECT_WAIT_MS) {
+            val sent = handOver(
+                ASK_CONNECT_WAIT_MS,
+                connected = {
+                    reconnectNow(waiting = true)
                     _connectionState.first { it == AIPConnectionState.AUTHENTICATED }
-                    aipClient.sendVoiceQuery(text)
-                    true
-                } ?: false
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Log.w(TAG, "没发出去: ${e.message}")
-                false
-            }
+                },
+                send = { aipClient.sendVoiceQuery(text) },
+            )
             _outgoing.value = if (sent) null else Outgoing(text, failed = true)
         }
     }

@@ -45,7 +45,9 @@ Galaxy 在手腕上的那一端。
 | Wear OS 3.0+（Pixel Watch、Galaxy Watch 4–7、OPPO Watch、小米 Watch 2 Pro 等） | ✅ 目标平台 |
 | 小米 Watch S 系列 / 手环、华为 Watch GT 系列 / 手环、Apple Watch | ❌ 封闭系统，不能装第三方 APK |
 
-只编 `arm64-v8a`（手表侧只支持 64 位）。
+买之前核对两件事：系统是 **Wear OS 3 以上**（同一个牌子也有不是的）；想要「出门直连」，系统得是 **64 位**。
+不少 Wear OS 手表的系统是 32 位的：装得上，在家里的 Wi-Fi 下照常用，只是出门直连用不了（那个进程只编了 `arm64-v8a`）。
+连上 adb 后，`adb shell getprop ro.product.cpu.abilist` 里有 `arm64-v8a` 就是 64 位。
 
 ## 构建
 
@@ -62,11 +64,10 @@ Galaxy 在手腕上的那一端。
   └── ufo-galaxy-android/     # 必须同级存在
   ```
 
-### 编译与安装
+### 编译
 
 ```bash
 ./gradlew :app:assembleDebug :app:testDebugUnitTest   # debug 包 + 单测
-adb install app/build/outputs/apk/debug/app-debug.apk
 ```
 
 ### Release 包
@@ -87,13 +88,37 @@ CI（`.github/workflows/wear-compile.yml`）每个 PR 都会构建 debug + relea
 要让 CI 产出已签名的包，在仓库 Secret 里配 `GALAXY_KEYSTORE_BASE64`（钥匙库的 base64）、`GALAXY_KEYSTORE_PASSWORD`、
 `GALAXY_KEY_ALIAS`、`GALAXY_KEY_PASSWORD`。
 
+## 装到手表上
+
+手表和电脑连**同一个 Wi-Fi**，用 Android 自带的「无线调试」传过去，不用数据线：
+
+1. 手表 **设置 → 系统 → 关于**，连点「版本号」7 次，打开开发者选项；
+2. 手表 **设置 → 开发者选项**：打开「ADB 调试」和「无线调试」；
+3. 进「无线调试」→「配对新设备」，手表上会出现一个 6 位码和一个 `IP:端口`；
+4. 电脑上（[platform-tools](https://developer.android.com/tools/releases/platform-tools) 30 以上）：
+
+   ```bash
+   adb pair 手表IP:配对端口          # 输入那 6 位码，只需一次
+   adb connect 手表IP:连接端口       # 「无线调试」那一页上的端口，和配对端口不是同一个
+   adb install -r app-release.apk
+   ```
+
+5. 装好后把「无线调试」关掉。
+
+各家手表的菜单名字会有出入。升级直接再装一次；签名不同的包要先卸载旧的，得重新配对。
+
 ## 首次配对
 
-不再需要手填令牌：
+不用填地址，不用输配对码：
 
-1. 智能体出示配对码（6 位短码；在电脑上的 Galaxy 面板里）；
-2. 手表：**设置** → 填网关地址（或点「自动发现网关」，同一 Wi-Fi 下用 mDNS 找到智能体）→ **与智能体配对** → 输入配对码；
-3. 配对成功会拿到一枚 7 天的能力令牌，手表大约每天自己续一次；网关明确拒绝才会提示「需要重新配对」（首页出现入口）。
+1. 手表和电脑在同一个 Wi-Fi；
+2. 手表首页点 **连接电脑** → 找到你的电脑 → **连接**，手表上出现一个数字；
+3. 电脑面板上出现同一个数字，核对一致，点 **接入**。
+
+找不到电脑时（路由器不让设备互相发现）可以用短码。配对成功会拿到一枚 7 天的能力令牌，手表大约每天自己续一次；
+网关明确拒绝才会提示「需要重新配对」（首页出现入口）。
+
+电脑关着时手表自己放慢重连（最后 5 分钟一次）好省电；抬腕、打开 App 或开口说话都会马上再连。
 
 配对时如果智能体已配好自建 headscale 且它所在的机器已在 tailnet 里，手表还会拿到一把一次性进网钥匙——出门后靠它直连智能体。
 没有自己的服务器：对智能体说「我要让手表出门也能连」，电脑先登录免费的 Tailscale 账号；再在手表 **设置** 里点 **出门也能连**，登录页会在电脑上打开，用同一个账号点一下确认。
@@ -101,10 +126,11 @@ CI（`.github/workflows/wear-compile.yml`）每个 PR 都会构建 debug + relea
 
 ## 界面
 
-- **首页**：连接状态（已连接 / 连接中 / 未连接 / 需要重新配对）、待处理条数；入口：语音、通话、会话、设备、设置
-- **语音**：点一下 → 系统语音识别 → 发给智能体（一问一答）
+- **首页**：连接状态（还没连电脑 / 已连接 / 连接中 / 未连接 / 需要重新配对）、待处理条数；入口：语音、通话、会话、设备、设置
+- **语音**：点一下就开始听 → 系统语音识别（手表没有就打字）→ 交给智能体，转到会话页等回答
 - **通话**：和智能体实时通话（WebRTC）。失败原因会留在屏幕上
-- **会话**：这块表上的完整对话时间轴（你说的和它说的），可清除记录
+- **会话**：和电脑、手机上的是同一条对话的最近 30 句；能接着说、能打字。回答来了震一下，没在看就弹通知。
+  问完断了线，重连后从对话里把回答找回来；没发出去会直说，由你决定要不要再发。「清除」只清手表上这份
 - **决策**：智能体需要你拍板时，通知和首页顶部的胶囊都会出现；点选项，或「语音回复」直接回答这一条决策
 - **设备**：智能体当前能看到的设备
 - **Tile**：表盘轮播里一眼看到连接状态
@@ -123,6 +149,8 @@ AIP v3 over WebSocket（`/ws/device/{device_id}`），消息结构来自共享�
 {"version":"3.0","type":"heartbeat","device_id":"…","payload":{"state":{"battery":0.62,"charging":false,"screen_on":true,"interruptible":"blocked","note":"极可能在睡"}}}
 // 一问一答的语音；相关 id 用 correlation_id
 {"type":"command","command":"voice_query","correlation_id":"cmd_7","payload":{"text":"开灯","source":"wear_os","session_id":"…"}}
+// 取同一条对话的最近几句；回包 data.lines = [{id, role, text, ts_ms, device_id}]，id 不变，手表靠它去重
+{"type":"command","command":"conversation_recent","correlation_id":"recent_9"}
 // 回答一条决策
 {"type":"command","command":"human_input","payload":{"decision_id":"…","selected_option":"approve"}}
 // 对智能体下发动作的回话（command_id 在顶层，结果在 payload）

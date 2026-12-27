@@ -60,9 +60,18 @@ class ConversationScreenIsReachableTest {
             src.contains("onConversation: () -> Unit"),
         )
         assertTrue(
-            "HomeScreen 收了 onConversation 却没有任何地方调它 —— 等于没有入口",
-            src.contains("onConversation()"),
+            "HomeScreen 收了 onConversation 却没有交给任何按钮 —— 等于没有入口",
+            Regex("""HomeChip\("会话",.*, onConversation\)""").containsMatchIn(src),
         )
+    }
+
+    /** 列表最多把最后一块滚到居中:几个按钮包成一整块时,最底下的「设置」在小表上滚不出来(384×384 实跑)。 */
+    @Test
+    fun `首页每个按钮各占一行,都滚得到`() {
+        val src = source("com/galaxy/wear/ui/screens/HomeScreen.kt")
+        for (name in listOf("语音", "通话", "会话", "设备", "设置")) {
+            assertTrue("「$name」没有自己占一行", src.contains("item { HomeChip(\"$name\""))
+        }
     }
 
     @Test

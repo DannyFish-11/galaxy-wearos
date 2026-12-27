@@ -8,6 +8,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.scale
@@ -35,7 +36,7 @@ import kotlinx.coroutines.delay
  *   - 动态波形（Canvas 竖条，正弦波动）
  *   - 呼吸光晕（outer glow animateFloat）
  *   - 扩散环（listening ring expand-fade）
- *   - 点一下说话 → 系统语音识别 → 交给智能体，到会话页等回答
+ *   - 进来就开始听(没听到再点一下) → 系统语音识别 → 交给智能体，到会话页等回答
  */
 @Composable
 fun VoiceScreen(
@@ -53,6 +54,21 @@ fun VoiceScreen(
         onText = { app.ask(it); onAsked() },
         onNothing = { isListening = false; statusText = "没听到，再点一下" },
     )
+
+    val listen = {
+        isListening = true
+        statusText = "聆听中..."
+        asking.speak()
+    }
+
+    // 点「语音」就是要说话:进来直接开始听,不用再点一下屏幕。只在进来的那一次。
+    var opened by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        if (!opened) {
+            opened = true
+            listen()
+        }
+    }
 
     // Animated waveform time
     var waveTime by remember { mutableFloatStateOf(0f) }
@@ -74,10 +90,8 @@ fun VoiceScreen(
             .pointerInput(Unit) {
                 detectTapGestures(
                     onPress = {
-                        isListening = true
-                        statusText = "聆听中..."
                         waveTime = 0f
-                        asking.speak()
+                        listen()
                         tryAwaitRelease()
                     }
                 )

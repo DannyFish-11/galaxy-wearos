@@ -29,6 +29,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.rotary.onRotaryScrollEvent
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import com.galaxy.wear.ui.triggerHaptic
 import androidx.compose.ui.text.style.TextAlign
@@ -140,97 +141,16 @@ fun HomeScreen(
                 }
             }
 
-            // ── Action chips — VERTICAL for circular screen ──
-            item {
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier
-                        .padding(top = 12.dp, bottom = 8.dp)
-                        .fillMaxWidth(0.58f) // ← PR-CIRCULAR-FIX: stay inside round edges
-                ) {
-                    status.pair?.let { pair ->
-                        CompactChip(
-                            onClick = { triggerHaptic(context); onRepair() },
-                            label = { Text(pair, style = MaterialTheme.typography.caption2) },
-                            icon = {
-                                Icon(
-                                    imageVector = if (status.tone == StatusTone.NEEDS_REPAIR) Icons.Default.LinkOff else Icons.Default.Link,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                            },
-                            colors = ChipDefaults.primaryChipColors(),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
-                    CompactChip(
-                        onClick = { triggerHaptic(context); onVoice() },
-                        label = { Text("语音", style = MaterialTheme.typography.caption2) },
-                        icon = {
-                            Icon(
-                                imageVector = Icons.Default.Mic,
-                                contentDescription = null,
-                                modifier = Modifier.size(14.dp)
-                            )
-                        },
-                        colors = ChipDefaults.primaryChipColors(),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    CompactChip(
-                        onClick = { triggerHaptic(context); onCall() },
-                        label = { Text("通话", style = MaterialTheme.typography.caption2) },
-                        icon = {
-                            Icon(
-                                imageVector = Icons.Default.Call,
-                                contentDescription = null,
-                                modifier = Modifier.size(14.dp)
-                            )
-                        },
-                        colors = ChipDefaults.primaryChipColors(),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    CompactChip(
-                        onClick = { triggerHaptic(context); onConversation() },
-                        label = { Text("会话", style = MaterialTheme.typography.caption2) },
-                        icon = {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.List,
-                                contentDescription = null,
-                                modifier = Modifier.size(14.dp)
-                            )
-                        },
-                        colors = ChipDefaults.secondaryChipColors(),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    CompactChip(
-                        onClick = { triggerHaptic(context); onDevices() },
-                        label = { Text("设备", style = MaterialTheme.typography.caption2) },
-                        icon = {
-                            Icon(
-                                imageVector = Icons.Default.Devices,
-                                contentDescription = null,
-                                modifier = Modifier.size(14.dp)
-                            )
-                        },
-                        colors = ChipDefaults.secondaryChipColors(),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    CompactChip(
-                        onClick = { triggerHaptic(context); onSettings() },
-                        label = { Text("设置", style = MaterialTheme.typography.caption2) },
-                        icon = {
-                            Icon(
-                                imageVector = Icons.Default.Settings,
-                                contentDescription = null,
-                                modifier = Modifier.size(14.dp)
-                            )
-                        },
-                        colors = ChipDefaults.secondaryChipColors(),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
+            // 一个按钮占一行,不包成一整块:列表最多把最后一块滚到居中,包在一起时「设置」在小表上滚不出来。
+            status.pair?.let { pair ->
+                val icon = if (status.tone == StatusTone.NEEDS_REPAIR) Icons.Default.LinkOff else Icons.Default.Link
+                item { HomeChip(pair, icon, primary = true, onRepair) }
             }
+            item { HomeChip("语音", Icons.Default.Mic, primary = true, onVoice) }
+            item { HomeChip("通话", Icons.Default.Call, primary = true, onCall) }
+            item { HomeChip("会话", Icons.AutoMirrored.Filled.List, primary = false, onConversation) }
+            item { HomeChip("设备", Icons.Default.Devices, primary = false, onDevices) }
+            item { HomeChip("设置", Icons.Default.Settings, primary = false, onSettings) }
         }
     }
 
@@ -275,4 +195,16 @@ fun HomeScreen(
             modifier = Modifier.fillMaxSize()
         )
     }
+}
+
+@Composable
+private fun HomeChip(text: String, icon: ImageVector, primary: Boolean, onClick: () -> Unit) {
+    val context = LocalContext.current
+    CompactChip(
+        onClick = { triggerHaptic(context); onClick() },
+        label = { Text(text, style = MaterialTheme.typography.caption2) },
+        icon = { Icon(icon, contentDescription = null, modifier = Modifier.size(14.dp)) },
+        colors = if (primary) ChipDefaults.primaryChipColors() else ChipDefaults.secondaryChipColors(),
+        modifier = Modifier.fillMaxWidth(0.58f), // 圆屏上不顶到边
+    )
 }
