@@ -74,7 +74,7 @@ android {
         release {
             signingConfig = signingConfigs.findByName("release")
             // 通话库自带四种处理器的文件,手表只用得上 ARM 这两种;另外两种白占 25 MB,经 Wi-Fi 装到表上慢得多。
-            // 32 位留着:系统是 32 位的手表也装得上、在家能用,只是没有出门直连(tailnet 只编了 64 位)。
+            // 32 位留着:三星 Galaxy Watch 这些表的系统是 32 位的。
             ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
             isMinifyEnabled = true
             isShrinkResources = true
@@ -172,34 +172,58 @@ android {
 // tailnet/ 用 tsnet 以用户态加入 tailnet(不需要 VPN 授权),在回环口上转发到网关。
 // 出门在外、只带手表时,这是直连电脑的那条路。详见 tailnet/main.go 顶部。
 //
-// 只编 arm64-v8a:手表侧只支持 64 位(所有者决定;32 位 ARM 要 cgo + NDK 才能编)。
+// 64 位(arm64-v8a)和 32 位(armeabi-v7a)各编一份:三星 Galaxy Watch 这些表处理器是 64 位的、系统却是 32 位的,
+// 只装得上 32 位那份。32 位 Android 的 Go 程序必须经 NDK 的 clang 链接,64 位不用。
 // 名字必须是 lib*.so,安装器才会把它解压进 nativeLibraryDir。
 //
-// 需要 Go(版本见 tailnet/go.mod;GOTOOLCHAIN=auto 时会自动取对应工具链)。
-// 没有 Go 就**构建失败并说明原因** —— 不静默跳过:跳过的结果是一个"出门连不上"
+// 需要 Go(版本见 tailnet/go.mod;GOTOOLCHAIN=auto 时会自动取对应工具链)和 Android NDK。
+// 缺了就**构建失败并说明原因** —— 不静默跳过:跳过的结果是一个"出门连不上"
 // 的 APK,而没人知道是少了这个文件。
 val tailnetSrc = rootProject.file("tailnet")
 val tailnetJniDir = layout.buildDirectory.dir("generated/tailnet/jniLibs")
-val buildTailnet by tasks.registering(Exec::class) {
-    description = "把 tailnet/ 编成 arm64 Android 可执行文件,打进 jniLibs"
-    inputs.files(fileTree(tailnetSrc) { include("*.go", "go.mod", "go.sum") })
-    val out = tailnetJniDir.map { it.file("arm64-v8a/libgalaxytailnet.so") }
-    outputs.file(out)
-    workingDir = tailnetSrc
-    environment("GOOS", "android")
-    environment("GOARCH", "arm64")
-    environment("CGO_ENABLED", "0")
-    commandLine("go", "build", "-trimpath", "-ldflags=-s -w", "-o", out.get().asFile.absolutePath, ".")
-    doFirst {
-        val ok = runCatching { ProcessBuilder("go", "version").start().waitFor() == 0 }.getOrDefault(false)
-        if (!ok) {
-            throw GradleException(
-                "构建手表 APK 需要 Go(tailnet/ 是出门直连用的 tailnet 进程)。" +
-                    "请安装 Go 并确保 `go` 在 PATH 里,版本见 tailnet/go.mod。"
-            )
+
+/** NDK 里给 32 位 ARM 链接用的 clang;装了几个 NDK 时用最新的。 */
+fun armClang(): File {
+    val name = "armv7a-linux-androideabi${android.defaultConfig.minSdk}-clang"
+    val installed = File(android.sdkDirectory, "ndk").listFiles().orEmpty()
+        .sortedByDescending { it.name.substringBefore('.').toIntOrNull() ?: 0 }
+    return (listOfNotNull(System.getenv("ANDROID_NDK_HOME")?.let(::File)) + installed).asSequence()
+        .flatMap { File(it, "toolchains/llvm/prebuilt").listFiles().orEmpty().asSequence() }
+        .flatMap { sequenceOf(File(it, "bin/$name.cmd"), File(it, "bin/$name")) }
+        .firstOrNull { it.isFile && it.name.endsWith(".cmd") == System.getProperty("os.name").startsWith("Windows") }
+        ?: throw GradleException(
+            "构建手表 APK 需要 Android NDK(32 位手表的 tailnet 进程要用它链接)。" +
+                "在 Android Studio 的 SDK Manager 里勾上 NDK,或运行:sdkmanager ndk;27.2.12479018"
+        )
+}
+
+fun tailnetFor(abi: String, goarch: String) =
+    tasks.register<Exec>("buildTailnet${goarch.replaceFirstChar(Char::uppercase)}") {
+        description = "把 tailnet/ 编成 $abi 的 Android 可执行文件,打进 jniLibs"
+        inputs.files(fileTree(tailnetSrc) { include("*.go", "go.mod", "go.sum") })
+        val out = tailnetJniDir.map { it.file("$abi/libgalaxytailnet.so") }
+        outputs.file(out)
+        workingDir = tailnetSrc
+        environment("GOOS", "android")
+        environment("GOARCH", goarch)
+        environment("CGO_ENABLED", if (goarch == "arm") "1" else "0")
+        commandLine("go", "build", "-trimpath", "-ldflags=-s -w", "-o", out.get().asFile.absolutePath, ".")
+        doFirst {
+            val ok = runCatching { ProcessBuilder("go", "version").start().waitFor() == 0 }.getOrDefault(false)
+            if (!ok) {
+                throw GradleException(
+                    "构建手表 APK 需要 Go(tailnet/ 是出门直连用的 tailnet 进程)。" +
+                        "请安装 Go 并确保 `go` 在 PATH 里,版本见 tailnet/go.mod。"
+                )
+            }
+            if (goarch == "arm") {
+                environment("GOARM", "7")
+                environment("CC", armClang().absolutePath)
+            }
         }
     }
-}
+
+val buildTailnet = listOf(tailnetFor("arm64-v8a", "arm64"), tailnetFor("armeabi-v7a", "arm"))
 android.sourceSets.getByName("main").jniLibs.srcDir(tailnetJniDir.get().asFile)
 tasks.named("preBuild") { dependsOn(buildTailnet) }
 

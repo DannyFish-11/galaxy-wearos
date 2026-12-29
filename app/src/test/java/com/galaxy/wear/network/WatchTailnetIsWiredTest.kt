@@ -72,12 +72,16 @@ class WatchTailnetIsWiredTest {
     // ── 打包 ────────────────────────────────────────────────────────────────
 
     @Test
-    fun `gradle builds the daemon for arm64 under the name the app looks for`() {
+    fun `gradle builds the daemon for 64-bit and 32-bit watches under the name the app looks for`() {
         val g = read("app/build.gradle.kts")
-        assertTrue("没有编 tailnet 的任务", g.contains("val buildTailnet by tasks.registering(Exec::class)"))
+        assertTrue("没有编 tailnet 的任务", g.contains("tasks.register<Exec>(\"buildTailnet"))
         assertTrue(g.contains("environment(\"GOOS\", \"android\")"))
-        assertTrue(g.contains("environment(\"GOARCH\", \"arm64\")"))
-        assertTrue(g.contains("arm64-v8a/${TailnetProtocol.BINARY_NAME}"))
+        assertTrue(g.contains("environment(\"GOARCH\", goarch)"))
+        assertTrue(g.contains("\$abi/${TailnetProtocol.BINARY_NAME}"))
+        // 装得进去的每一种系统都要有它:少一种,那种手表出门就连不上
+        val shipped = Regex("""abiFilters \+= listOf\(([^)]*)\)""").find(g)!!.groupValues[1].split(",").map { it.trim(' ', '"') }
+        assertEquals(listOf("arm64-v8a", "armeabi-v7a"), shipped)
+        shipped.forEach { assertTrue("$it 没有编 tailnet", g.contains("tailnetFor(\"$it\"")) }
         assertTrue("编好的文件没并进 jniLibs", g.contains("jniLibs.srcDir(tailnetJniDir"))
         assertTrue("打包前没触发编译", g.contains("tasks.named(\"preBuild\") { dependsOn(buildTailnet) }"))
     }

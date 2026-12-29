@@ -185,8 +185,10 @@ jobs:
         run: |
           APK=$(ls app/build/outputs/apk/release/*.apk | head -1)
           echo "release 包: $APK"
-          unzip -l "$APK" | grep -q "lib/arm64-v8a/libgalaxytailnet.so" \
-            || { echo "release APK 里没有 lib/arm64-v8a/libgalaxytailnet.so"; unzip -l "$APK" | grep "lib/" ; exit 1; }
+          for abi in arm64-v8a armeabi-v7a; do
+            unzip -l "$APK" | grep -q "lib/$abi/libgalaxytailnet.so" \
+              || { echo "release APK 里没有 lib/$abi/libgalaxytailnet.so"; unzip -l "$APK" | grep "lib/" ; exit 1; }
+          done
           echo "✅ $(unzip -l "$APK" | grep libgalaxytailnet.so)"
 
       - name: 上传 release APK（tag 与手动触发）
@@ -196,14 +198,16 @@ jobs:
           name: wear-release-apk
           path: galaxy-wearos/app/build/outputs/apk/release/*.apk
 
-      # tailnet 进程必须真的进了 APK、在 arm64-v8a 下、名字对 —— 否则装上去出门就连不上,
+      # tailnet 进程必须真的进了 APK、64 位、32 位各一份、名字对 —— 否则装上去出门就连不上,
       # 而 App 只会报"本机 ABI 没有打包"。
       - name: APK 里有 tailnet 进程
         working-directory: galaxy-wearos
         run: |
           APK=$(ls app/build/outputs/apk/debug/*.apk | head -1)
-          unzip -l "$APK" | grep -q "lib/arm64-v8a/libgalaxytailnet.so" \
-            || { echo "APK 里没有 lib/arm64-v8a/libgalaxytailnet.so"; unzip -l "$APK" | grep "lib/" ; exit 1; }
+          for abi in arm64-v8a armeabi-v7a; do
+            unzip -l "$APK" | grep -q "lib/$abi/libgalaxytailnet.so" \
+              || { echo "APK 里没有 lib/$abi/libgalaxytailnet.so"; unzip -l "$APK" | grep "lib/" ; exit 1; }
+          done
           echo "✅ $(unzip -l "$APK" | grep libgalaxytailnet.so)"
 
       # 真机试装用:debug 包是 debug 签名,能直接 adb install;release 包没配签名时装不上

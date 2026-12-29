@@ -45,9 +45,8 @@ Galaxy 在手腕上的那一端。
 | Wear OS 3.0+（Pixel Watch、Galaxy Watch 4–7、OPPO Watch、小米 Watch 2 Pro 等） | ✅ 目标平台 |
 | 小米 Watch S 系列 / 手环、华为 Watch GT 系列 / 手环、Apple Watch | ❌ 封闭系统，不能装第三方 APK |
 
-买之前核对两件事：系统是 **Wear OS 3 以上**（同一个牌子也有不是的）；想要「出门直连」，系统得是 **64 位**。
-不少 Wear OS 手表的系统是 32 位的：装得上，在家里的 Wi-Fi 下照常用，只是出门直连用不了（那个进程只编了 `arm64-v8a`）。
-连上 adb 后，`adb shell getprop ro.product.cpu.abilist` 里有 `arm64-v8a` 就是 64 位。
+买之前核对两件事：系统是 **Wear OS 3 以上**（同一个牌子也有不是的）；想要「出门直连」，手表自己得能上网：
+**eSIM / LTE 款**，或者连着外面的 Wi-Fi。系统是 64 位还是 32 位（三星 Galaxy Watch 是 32 位）都行，安装包里两种都有。
 
 ## 构建
 
@@ -55,6 +54,7 @@ Galaxy 在手腕上的那一端。
 
 - JDK 17+，Android SDK（compileSdk 35）
 - **Go**（版本见 `tailnet/go.mod`）：出门直连用的 tailnet 进程是 Go 程序，构建时编进 APK。没有 Go 会直接构建失败并说明原因，不会静默跳过
+- **Android NDK**：32 位手表的那一份要用它链接。SDK Manager 里勾上 NDK，或 `sdkmanager "ndk;27.2.12479018"`
 - **必须**把 `ufo-galaxy-android` 克隆为本仓库的**同级目录**——`settings.gradle.kts` 通过相对路径引入它的
   `shared-transport` 与 `shared-protocol` 两个模块：
 

@@ -108,7 +108,7 @@ class TailnetDaemon(
             stopLocked()
             spec = newSpec
             if (!binary.isFile) {
-                _state.value = State.Unavailable("本机 ABI 没有打包 ${TailnetProtocol.BINARY_NAME}(只打了 arm64-v8a)")
+                _state.value = State.Unavailable("本机 ABI 没有打包 ${TailnetProtocol.BINARY_NAME}(只打了 arm64-v8a、armeabi-v7a)")
                 return
             }
             supervisor = scope.launch(Dispatchers.IO) { supervise() }

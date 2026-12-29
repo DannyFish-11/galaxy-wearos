@@ -11,14 +11,16 @@
 
 ## 构建
 
-随 APK 自动构建（`app/build.gradle.kts` 的 `buildTailnet`，需要 Go，版本见 `go.mod`）。
+随 APK 自动构建（`app/build.gradle.kts` 的 `buildTailnet`，需要 Go 和 Android NDK，Go 的版本见 `go.mod`）。
 单独编：
 
 ```bash
+# 64 位系统（arm64-v8a）
 GOOS=android GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o libgalaxytailnet.so .
+# 32 位系统（armeabi-v7a，三星 Galaxy Watch 是这种）：要经 NDK 的 clang 链接
+GOOS=android GOARCH=arm GOARM=7 CGO_ENABLED=1 CC=<NDK>/toolchains/llvm/prebuilt/<本机>/bin/armv7a-linux-androideabi30-clang \
+  go build -trimpath -ldflags="-s -w" -o libgalaxytailnet.so .
 ```
-
-只编 64 位（arm64-v8a）。
 
 ## 测试
 
