@@ -3,11 +3,11 @@ package com.galaxy.wear.ui.theme
 import com.galaxy.wear.domain.StatusTone
 
 /**
- * 首页与 Tile 的「连接状态」长什么样 —— **唯一的取色处**。
+ * 对话页与 Tile 的「连接状态」长什么样 —— **唯一的取色处**。
  *
  * 为什么要有这么一处
  * ==================
- * 状态的「点 + 文字」在手表上有两个渲染器，它们**同时可见**：表盘应用（Compose）与表盘 Tile
+ * 状态文字在手表上有两个渲染器，它们**同时可见**：表盘应用（Compose）与表盘 Tile
  * （protolayout）。两边各写各的字面量，结果是同一时刻同一台表上，同一档状态有两种颜色 ——
  * 编译得过、跑得通，只有把两者并排看的人才会觉得「这两个灰不一样」。
  *
@@ -19,15 +19,11 @@ import com.galaxy.wear.domain.StatusTone
  */
 object StatusVisual {
 
-    /** 深空黑底（微蓝调）。表盘与 Tile 共用，避免 Tile 退回纯黑。 */
-    const val BACKGROUND_ARGB: Long = 0xFF0A0A0F
-
-    /** Tile 底部「GALAXY」字样的弱化灰。 */
-    const val CAPTION_ARGB: Long = 0xFF555555
+    const val BACKGROUND_ARGB: Long = 0xFF0A0A0B
 
     fun argbLong(tone: StatusTone): Long = when (tone) {
-        StatusTone.CONNECTED -> 0xFFF5F5F7
-        StatusTone.CONNECTING -> 0xFF999999
+        StatusTone.CONNECTED -> 0xFFC7C7CC
+        StatusTone.CONNECTING -> 0xFF8E8E93
         StatusTone.OFFLINE -> 0xFF666666
         StatusTone.NEEDS_REPAIR -> 0xFFCF6679
     }

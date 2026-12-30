@@ -35,7 +35,6 @@ class DecisionIslandIdsTest {
         val app = source("src/main/java/com/galaxy/wear/GalaxyWearApplication.kt")
         assertTrue(app.contains("DecisionIslandIds.islandId(decisionId)"))
         assertTrue("不许再有手写的 decision_ 前缀", !Regex("\"decision_\\$").containsMatchIn(app))
-        assertTrue(app.contains("fun answerDecisionByVoice("))
     }
 
     @Test
@@ -44,16 +43,36 @@ class DecisionIslandIdsTest {
         val withdraw = app.substringAfter("private fun handleDecisionWithdraw(").substringBefore("private fun handleDecisionRequest(")
         assertTrue(
             "别处已答的决策只收了通知、岛上的卡还在 —— 用户还能点一个已落定的选项",
-            withdraw.contains("dismissIslandItem(DecisionIslandIds.islandId(decisionId))"),
+            withdraw.contains("settleDecision(decisionId)"),
         )
     }
 
     @Test
-    fun `the home screen answers the decision on screen by voice`() {
-        val home = source("src/main/java/com/galaxy/wear/ui/screens/HomeScreen.kt")
-        assertTrue(home.contains("DecisionIslandIds.decisionIdOf("))
-        assertTrue(home.contains("app.answerDecisionByVoice("))
-        // 不是决策卡时才退回通用语音页
-        assertTrue(home.contains("onVoice()"))
+    fun `an answer clears both places only once it was handed over`() {
+        val app = source("src/main/java/com/galaxy/wear/GalaxyWearApplication.kt")
+        val settle = app.substringAfter("private fun settleDecision(").substringBefore("    fun answerDecision(")
+        assertTrue("通知没收", settle.contains(".cancel(decisionId.hashCode())"))
+        assertTrue("卡没收", settle.contains("dismissIslandItem(DecisionIslandIds.islandId(decisionId))"))
+        val answer = app.substringAfter("    fun answerDecision(").substringBefore("private var lostAnswers")
+        assertTrue("没交出去也当答过了", answer.contains("if (sent) settleDecision(decisionId)"))
+    }
+
+    @Test
+    fun `a question the computer stopped waiting for goes away by itself`() {
+        // 断网时「撤回」送不到:不自己看着时间,「1 件事等你」就一直挂着
+        val request = source("src/main/java/com/galaxy/wear/GalaxyWearApplication.kt")
+            .substringAfter("private fun handleDecisionRequest(").substringBefore("private fun settleDecision(")
+        assertTrue(request.contains("payload[\"timeout_ms\"]"))
+        assertTrue(request.contains("goneAfterMs = goneAfter"))
+        assertTrue(request.substringAfter("delay(goneAfter)").contains("settleDecision(decisionId)"))
+    }
+
+    @Test
+    fun `the conversation page answers the decision on screen by voice`() {
+        val page = source("src/main/java/com/galaxy/wear/ui/screens/ConversationScreen.kt")
+        assertTrue(page.contains("DecisionIslandIds.decisionIdOf("))
+        assertTrue(page.contains("app.answerDecision("))
+        // 不是决策卡时才当成新说的一句话
+        assertTrue(page.contains("if (answering == null) asking.speak() else answer.speak()"))
     }
 }

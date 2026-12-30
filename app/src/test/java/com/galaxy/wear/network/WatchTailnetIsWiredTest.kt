@@ -119,7 +119,10 @@ class WatchTailnetIsWiredTest {
         val src = read("$app/GalaxyWearApplication.kt")
         assertTrue(src.contains("aipClient.onWayIn = { if (pairClaimClient.adoptWayIn(it)) ensureTailnet() }"))
         assertTrue(src.contains("aipClient.sendSignIn("))
-        assertTrue(read("$app/ui/screens/SettingsScreen.kt").contains("app.awayFromHome.signIn()"))
+        // 配对接上之后问一次,设置里随时能开;两处走同一条路
+        assertTrue(src.substringAfter("fun turnOnAway()").substringBefore("\n    }").contains("awayFromHome.signIn()"))
+        assertTrue(read("$app/ui/screens/SettingsScreen.kt").contains("app.turnOnAway()"))
+        assertTrue(read("$app/MainActivity.kt").contains("onTurnOnAway = app::turnOnAway"))
     }
 
     @Test

@@ -63,8 +63,12 @@ private fun HapticPattern.toEffect(vibrator: Vibrator): VibrationEffect {
         return VibrationEffect.createPredefined(predefinedFor(pulses[0].strength))
     }
 
-    val primitives = pulses.map { primitiveFor(it.strength) }.toIntArray()
-    val composable = runCatching { vibrator.areAllPrimitivesSupported(*primitives) }.getOrDefault(false)
+    val composable = runCatching {
+        vibrator.areAllPrimitivesSupported(
+            VibrationEffect.Composition.PRIMITIVE_TICK,
+            VibrationEffect.Composition.PRIMITIVE_CLICK,
+        )
+    }.getOrDefault(false)
     if (composable) {
         val composition = VibrationEffect.startComposition()
         pulses.forEach { pulse ->

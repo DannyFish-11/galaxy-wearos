@@ -87,12 +87,33 @@
         <activity
             android:name=".MainActivity"
             android:exported="true"
+            android:launchMode="singleTask"
             android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- 打开就开始听。单独一个桌面入口,是因为手表设置里「双击实体键」只能选一个应用入口,
+             选不了应用里的某个动作;小卡片(Tile)的话筒也走它。 -->
+        <activity-alias
+            android:name="com.galaxy.wear.TalkNow"
+            android:targetActivity=".MainActivity"
+            android:exported="true"
+            android:icon="@mipmap/ic_talk"
+            android:label="@string/talk_name">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <!-- 手表自己没有听写时用的那一页:录音,交给电脑转成文字(ui/ListenActivity.kt) -->
+        <activity
+            android:name=".ui.ListenActivity"
+            android:exported="false"
+            android:theme="@android:style/Theme.DeviceDefault.NoActionBar" />
 
         <!-- 通话前台服务与常驻连接服务 -->
         <!-- 通话期间才起,挂断即停。不把 microphone 类型并进常驻的 GalaxyWearService:

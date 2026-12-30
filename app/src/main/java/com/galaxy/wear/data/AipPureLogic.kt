@@ -75,6 +75,12 @@ internal object AipPureLogic {
         if (sessionId.isNotBlank()) put("session_id", sessionId)
     }
 
+    /** `transcribe` 命令的内层载荷。 */
+    internal fun transcribePayload(audio: ByteArray, mime: String): JsonObject = buildJsonObject {
+        put("audio_b64", java.util.Base64.getEncoder().encodeToString(audio))
+        put("mime", mime)
+    }
+
     /** 连着失败这么多次之后(约两三分钟),多半是电脑关着,不是网络抖了一下。 */
     private const val QUICK_RECONNECTS = 6
     private const val SLOW_RECONNECT_MS = 5 * 60 * 1000L

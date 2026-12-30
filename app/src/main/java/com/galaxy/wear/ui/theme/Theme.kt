@@ -4,24 +4,17 @@ import androidx.compose.runtime.Composable
 import androidx.wear.compose.material.Colors
 import androidx.wear.compose.material.MaterialTheme
 
-/**
- * Galaxy Wear Theme — PR-UI-V2
- *
- * 深色太空主题，黑白灰主调。
- * 波形/光晕的星云蓝色通过 Color.kt 的 accent 常量直接使用，
- * 不放在 theme 色板中（保持主界面纯黑白灰）。
- */
 private val GalaxyDarkColors = Colors(
-    primary = GrayBright,          // #E0E0E0 亮灰（主交互色）
-    primaryVariant = GrayMid,    // #666666 中灰
+    primary = WhitePrimary,
+    primaryVariant = GrayMid,
     secondary = WhiteSecondary,      // #8E8E93
     secondaryVariant = WhiteSecondary,
-    background = SpaceBlack,         // #0A0A0F 深空黑
-    surface = SurfaceGlass,          // #14141C 玻璃面
+    background = SpaceBlack,
+    surface = SurfaceGlass,
     error = ErrorRed,
-    onPrimary = SpaceBlack,          // 主色上的文字用深色
+    onPrimary = SpaceBlack,
     onSecondary = WhitePrimary,
-    onBackground = WhitePrimary,     // #F5F5F7 背景上的文字
+    onBackground = WhitePrimary,
     onSurface = WhitePrimary,
     onError = SpaceBlack,
 )

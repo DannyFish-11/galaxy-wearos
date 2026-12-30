@@ -62,7 +62,7 @@ class TokenRenewalIsWiredTest {
     fun `a paired watch connects without waiting for the last tap`() {
         val ok = screen.substringAfter("if (r.ok) {").substringBefore("} else {")
         assertTrue("手腕一放下「知道了」就没人点，连接不能挂在那一下上", ok.contains("\n                onPaired(address)"))
-        assertTrue(screen.contains("onClick = onDone,"))
+        assertTrue(ok.indexOf("onPaired(address)") < ok.indexOf("askAway = true"))
     }
 
     @Test

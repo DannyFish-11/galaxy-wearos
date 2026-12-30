@@ -7,18 +7,17 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.rotary.onRotaryScrollEvent
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
+import androidx.wear.compose.foundation.lazy.ScalingLazyColumn
+import androidx.wear.compose.foundation.lazy.rememberScalingLazyListState
 import androidx.wear.compose.material.*
 import androidx.wear.input.RemoteInputIntentHelper
 import com.galaxy.wear.network.HoldWifi
@@ -27,6 +26,8 @@ import com.galaxy.wear.auth.PairLeave
 import com.galaxy.wear.auth.PairingMessages
 import com.galaxy.wear.data.AIPConnectionState
 import com.galaxy.wear.network.AwayFromHome
+import com.galaxy.wear.ui.components.Pill
+import com.galaxy.wear.ui.theme.*
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.cancel
@@ -40,15 +41,15 @@ import kotlinx.coroutines.cancel
  * - Connection state indicator
  *
  * W4-FIX: Added isAmbient parameter for low-power UI.
- * W5-FIX: Added onRotaryScrollEvent for crown-based scrolling.
  * W10-FIX: URL/Token persisted via EncryptedSharedPreferences.
  */
 @Composable
 fun SettingsScreen(
     isAmbient: Boolean = false,
     onBack: () -> Unit,
-    // STAGE-2b: 进入设备流(RFC 8628)登录界面。默认空实现,保持既有调用点兼容。
-    onLogin: () -> Unit = {}
+    onLogin: () -> Unit,
+    /** 去对话页(「出门也能连」要电脑先做的那一步,替人说给了智能体)。 */
+    onConversation: () -> Unit,
 ) {
     val context = LocalContext.current
     val app = context.applicationContext as GalaxyWearApplication
@@ -142,7 +143,6 @@ fun SettingsScreen(
         }
     }
 
-    // W5-FIX: Shared list state for PositionIndicator and rotary scrolling
     val listState = rememberScalingLazyListState()
 
     Scaffold(
@@ -150,16 +150,9 @@ fun SettingsScreen(
         positionIndicator = { PositionIndicator(scalingLazyListState = listState) }
     ) {
         ScalingLazyColumn(
-            // W5-FIX: Handle rotary (crown) scroll events
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black)
-                .onRotaryScrollEvent { event ->
-                    scope.launch {
-                        listState.scrollBy(event.verticalScrollPixels)
-                    }
-                    true
-                },
+                .background(SpaceBlack),
             horizontalAlignment = Alignment.CenterHorizontally,
             state = listState,
         ) {
@@ -183,7 +176,7 @@ fun SettingsScreen(
                     Text(
                         text = "⚠ 凭据未加密存储",
                         style = MaterialTheme.typography.caption1,
-                        color = Color(0xFFFFB4A9),
+                        color = ErrorRed,
                         modifier = Modifier.padding(horizontal = 12.dp)
                     )
                 }
@@ -192,7 +185,7 @@ fun SettingsScreen(
                         text = "本机不支持加密存储，登录令牌以明文保存。" +
                             "请勿在共用或已 root 的设备上登录。",
                         style = MaterialTheme.typography.caption3,
-                        color = Color(0xFF9A9A9A),
+                        color = WhiteSecondary,
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp)
                     )
                 }
@@ -201,27 +194,39 @@ fun SettingsScreen(
             // Connection status indicator
             item {
                 val (statusColor, statusText) = when (connectionState) {
-                    AIPConnectionState.AUTHENTICATED -> Color(0xFFE0E0E0) to "已连接"
-                    AIPConnectionState.CONNECTED -> Color(0xFF808080) to "连接中"
-                    AIPConnectionState.CONNECTING -> Color(0xFF666666) to "正在连接"
-                    AIPConnectionState.ERROR -> Color(0xFFCF6679) to "错误"
-                    AIPConnectionState.DISCONNECTED -> Color(0xFF444444) to "未连接"
+                    AIPConnectionState.AUTHENTICATED -> WhitePrimary to "已连接"
+                    AIPConnectionState.CONNECTED -> WhiteSecondary to "连接中"
+                    AIPConnectionState.CONNECTING -> WhiteSecondary to "正在连接"
+                    AIPConnectionState.ERROR -> WhiteSecondary to "连不上电脑"
+                    AIPConnectionState.DISCONNECTED -> GrayMid to "未连接"
                 }
 
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                Text(
+                    text = statusText,
+                    style = MaterialTheme.typography.caption2,
+                    color = statusColor,
                     modifier = Modifier.padding(bottom = 12.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(8.dp)
-                            .background(statusColor, androidx.compose.foundation.shape.CircleShape)
-                    )
-                    Text(
-                        text = statusText,
-                        style = MaterialTheme.typography.caption2,
-                        color = statusColor
+                )
+            }
+
+            // 只带手表出门也连得上：登录页在电脑上打开，手表这边点一下就行
+            item {
+                val step by app.awayFromHome.step.collectAsState()
+                AwayFromHome.text(step)?.let { text ->
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Chip(
+                        onClick = {
+                            when {
+                                step == AwayFromHome.Step.READY || step == AwayFromHome.Step.WAITING -> Unit
+                                connectionState != AIPConnectionState.AUTHENTICATED ->
+                                    Toast.makeText(context, "先在家连上电脑", Toast.LENGTH_SHORT).show()
+                                app.turnOnAway() -> onConversation()
+                            }
+                        },
+                        label = { Text("出门也能连", style = MaterialTheme.typography.caption1) },
+                        secondaryLabel = { Text(text, style = MaterialTheme.typography.caption3) },
+                        colors = ChipDefaults.secondaryChipColors(),
+                        modifier = Modifier.fillMaxWidth(0.9f)
                     )
                 }
             }
@@ -232,7 +237,7 @@ fun SettingsScreen(
                     Text(
                         text = "服务器",
                         style = MaterialTheme.typography.caption3,
-                        color = Color(0xFF666666),
+                        color = WhiteSecondary,
                         modifier = Modifier.padding(bottom = 4.dp)
                     )
                     // On a real watch, use a dedicated input screen
@@ -262,7 +267,7 @@ fun SettingsScreen(
                     Text(
                         text = "令牌",
                         style = MaterialTheme.typography.caption3,
-                        color = Color(0xFF666666),
+                        color = WhiteSecondary,
                         modifier = Modifier.padding(bottom = 4.dp)
                     )
                     Chip(
@@ -289,35 +294,17 @@ fun SettingsScreen(
                     if (connectionState == AIPConnectionState.DISCONNECTED ||
                         connectionState == AIPConnectionState.ERROR
                     ) {
-                        Button(
-                            onClick = {
-                                if (serverUrl.isNotEmpty() && token.isNotEmpty()) {
-                                    isConnecting = true
-                                    // W10-FIX: Save before connecting
-                                    saveSettings()
-                                    app.connect(serverUrl, token)
-                                    // Note: isConnecting is cleared by connectionState observer
-                                }
-                            },
-                            enabled = serverUrl.isNotEmpty() && token.isNotEmpty() && !isConnecting,
-                            modifier = Modifier.size(ButtonDefaults.LargeButtonSize)
-                        ) {
-                            Text("连接", style = MaterialTheme.typography.button)
+                        if (serverUrl.isNotEmpty() && token.isNotEmpty() && !isConnecting) {
+                            Pill("连接") {
+                                isConnecting = true
+                                // W10-FIX: Save before connecting
+                                saveSettings()
+                                app.connect(serverUrl, token)
+                                // Note: isConnecting is cleared by connectionState observer
+                            }
                         }
                     } else {
-                        Button(
-                            onClick = {
-                                scope.launch {
-                                    app.disconnect()
-                                }
-                            },
-                            colors = ButtonDefaults.primaryButtonColors(
-                                backgroundColor = Color(0xFF444444)
-                            ),
-                            modifier = Modifier.size(ButtonDefaults.LargeButtonSize)
-                        ) {
-                            Text("断开", style = MaterialTheme.typography.button)
-                        }
+                        Pill("断开", quiet = true) { scope.launch { app.disconnect() } }
                     }
                 }
             }
@@ -328,7 +315,7 @@ fun SettingsScreen(
                 Text(
                     text = "网络 (${app.getNetworkStatus()})",
                     style = MaterialTheme.typography.caption3,
-                    color = Color(0xFF555555),
+                    color = WhiteSecondary,
                     modifier = Modifier.padding(bottom = 4.dp)
                 )
             }
@@ -363,7 +350,7 @@ fun SettingsScreen(
                     },
                     label = {
                         Text(
-                            if (isDiscovering) "扫描中..." else "自动发现网关",
+                            if (isDiscovering) "在找…" else "自动找电脑",
                             style = MaterialTheme.typography.caption3
                         )
                     },
@@ -393,26 +380,19 @@ fun SettingsScreen(
                 )
             }
 
-            // 只带手表出门也连得上：登录页在电脑上打开，手表这边点一下就行
+            // 会话记录是明文存在手表上的（他说过的话、智能体问过他的事）。丢表、转手、送修时，用户得有地方把它清掉。
+            // 点一次变成「再点一次清除」，第二次才做。只清手表上的，电脑上那份不动。
             item {
-                val step by app.awayFromHome.step.collectAsState()
-                AwayFromHome.text(step)?.let { text ->
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Chip(
-                        onClick = {
-                            when {
-                                step != AwayFromHome.Step.SIGN_IN && step != AwayFromHome.Step.WRONG_ACCOUNT -> Unit
-                                connectionState != AIPConnectionState.AUTHENTICATED ->
-                                    Toast.makeText(context, "先在家连上电脑", Toast.LENGTH_SHORT).show()
-                                else -> app.awayFromHome.signIn()
-                            }
-                        },
-                        label = { Text("出门也能连", style = MaterialTheme.typography.caption1) },
-                        secondaryLabel = { Text(text, style = MaterialTheme.typography.caption3) },
-                        colors = ChipDefaults.secondaryChipColors(),
-                        modifier = Modifier.fillMaxWidth(0.9f)
-                    )
-                }
+                var sure by remember { mutableStateOf(false) }
+                Spacer(modifier = Modifier.height(8.dp))
+                CompactChip(
+                    onClick = {
+                        if (sure) app.conversationRecorder.clearHistory()
+                        sure = !sure
+                    },
+                    label = { Text(if (sure) "再点一次清除" else "清除手表上的记录", style = MaterialTheme.typography.caption3) },
+                    colors = ChipDefaults.secondaryChipColors()
+                )
             }
 
             // 解除配对：退出也是这块表自己的事。点一次变成「再点一次确认」，第二次才做。

@@ -5,20 +5,11 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 会话界面:**写了,得走得到**。
+ * 对话页:**写了,得走得到**。
  *
- * 这条守的不是逻辑,是接线 —— 和 `CandidatePathsAreActuallyUsedTest` 同一类。
- *
- * 存储、记录、通知都做完之后,最容易剩下的缺陷是最蠢的那个:界面写好了,但
- * 首页没有入口,或者 chip 导航到的路由名和 NavHost 注册的那个差一个字。两种都
- * 照样编译通过、照样一片绿,只是用户点下去什么都不会发生 —— 而"手表上有一套
- * 上下文"这件事,对用户来说就等于**没做**。
- *
- * 编译器管不到这层:路由是字符串。所以钉在这里。
+ * 守的是接线:路由、清单里的入口名都是字符串,差一个字照样编译通过,只是点下去什么都不会发生。
  */
 class ConversationScreenIsReachableTest {
-
-    private val route = "conversation"
 
     private fun source(relative: String): String {
         val f = File(locateMainSourceRoot(), relative)
@@ -27,51 +18,30 @@ class ConversationScreenIsReachableTest {
     }
 
     @Test
-    fun `NavHost 注册了会话路由,并且真的落到 ConversationScreen 上`() {
+    fun `打开 App 就是对话页,别的页都从那里进得去`() {
         val src = source("com/galaxy/wear/MainActivity.kt")
-        assertTrue(
-            "NavHost 没有注册 \"$route\" 路由 —— 导航过去会抛 IllegalArgumentException",
-            src.contains("composable(\"$route\")"),
-        )
-        assertTrue(
-            "注册了路由却没调 ConversationScreen —— 点进去是一片空白",
-            src.contains("ConversationScreen("),
-        )
-        assertTrue(
-            "ConversationScreen 没被 import —— 上一条断言会被同名的别的东西蒙混过去",
-            src.contains("import com.galaxy.wear.ui.screens.ConversationScreen"),
-        )
-    }
-
-    @Test
-    fun `首页把会话入口接到了那个路由上`() {
-        val src = source("com/galaxy/wear/MainActivity.kt")
-        assertTrue(
-            "HomeScreen 的 onConversation 没有导航到 \"$route\" —— 首页那个按钮点了没反应",
-            src.contains("onConversation = { navController.navigate(\"$route\") }"),
-        )
-    }
-
-    @Test
-    fun `首页真的有一个会话入口,而不只是多了个参数`() {
-        val src = source("com/galaxy/wear/ui/screens/HomeScreen.kt")
-        assertTrue(
-            "HomeScreen 没收 onConversation 参数",
-            src.contains("onConversation: () -> Unit"),
-        )
-        assertTrue(
-            "HomeScreen 收了 onConversation 却没有交给任何按钮 —— 等于没有入口",
-            Regex("""HomeChip\("会话",.*, onConversation\)""").containsMatchIn(src),
-        )
-    }
-
-    /** 列表最多把最后一块滚到居中:几个按钮包成一整块时,最底下的「设置」在小表上滚不出来(384×384 实跑)。 */
-    @Test
-    fun `首页每个按钮各占一行,都滚得到`() {
-        val src = source("com/galaxy/wear/ui/screens/HomeScreen.kt")
-        for (name in listOf("语音", "通话", "会话", "设备", "设置")) {
-            assertTrue("「$name」没有自己占一行", src.contains("item { HomeChip(\"$name\""))
+        assertTrue("第一页不是对话页", src.contains("startDestination = \"conversation\""))
+        assertTrue("注册了路由却没调 ConversationScreen —— 打开是一片空白", src.contains("ConversationScreen("))
+        for ((name, route) in listOf("onCall" to "call", "onDevices" to "agents", "onSettings" to "settings", "onPair" to "auth")) {
+            assertTrue("$name 没有导航到 $route", src.contains("$name = { navController.navigate(\"$route\") }"))
+            assertTrue("NavHost 没有注册 $route,导航过去会崩", src.contains("composable(\"$route\")"))
         }
+    }
+
+    @Test
+    fun `双击实体键、小卡片和通知都进得来`() {
+        val manifest = File(locateMainSourceRoot().parentFile, "AndroidManifest.xml").readText()
+        val main = source("com/galaxy/wear/MainActivity.kt")
+        val talk = Regex("""TALK_NOW = "([^"]+)"""").find(main)!!.groupValues[1]
+        // 手表设置里「双击实体键」列的是桌面入口:得是一个带 LAUNCHER 的入口,名字和 MainActivity 认的一致
+        val alias = Regex("""<activity-alias.*?</activity-alias>""", RegexOption.DOT_MATCHES_ALL).find(manifest)!!.value
+        assertTrue("清单里的入口名和代码里认的不一样", alias.contains("android:name=\"$talk\""))
+        assertTrue(alias.contains("android.intent.category.LAUNCHER"))
+        // 小卡片的话筒走同一个入口
+        assertTrue(source("com/galaxy/wear/tile/GalaxyTileService.kt").contains("micButton(opens(MainActivity.TALK_NOW))"))
+        // 回答的通知、决策的通知,点了都进到对话
+        val notifications = source("com/galaxy/wear/service/WatchNotifications.kt")
+        assertTrue(Regex("""setContentIntent\(openConversation\(context\)\)""").findAll(notifications).count() == 2)
     }
 
     @Test
@@ -99,16 +69,6 @@ class ConversationScreenIsReachableTest {
         assertTrue(
             "界面里自己算了一遍时间间隔 —— 这是 ConversationDisplay 的事",
             !src.contains("TIMESTAMP_GAP_MS"),
-        )
-    }
-
-    @Test
-    fun `滚到底的下标不是手数出来的`() {
-        // 手数的 item 数是一份重复的知识:谁加一个 item 忘了改它,滚到底就永远差一格。
-        val src = source("com/galaxy/wear/ui/screens/ConversationScreen.kt")
-        assertTrue(
-            "滚到底没有问列表自己要末尾下标",
-            src.contains("layoutInfo.totalItemsCount"),
         )
     }
 

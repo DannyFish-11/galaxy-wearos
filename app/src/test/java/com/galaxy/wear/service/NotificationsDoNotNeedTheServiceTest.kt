@@ -93,7 +93,8 @@ class NotificationsDoNotNeedTheServiceTest {
         val body = receiver.substringAfter("private fun handleMessageReply(")
         assertTrue(
             "回复智能体的消息时没有带上那条消息的 conversation_id —— 这句话会落进手表自己的对话",
-            body.contains("sendVoiceQuery(replyText, sessionId = conversationId)"),
+            body.contains("app.ask(replyText, conversationId)") &&
+                source("src/main/java/com/galaxy/wear/GalaxyWearApplication.kt").contains("sendVoiceQuery(text, sessionId = conversationId)"),
         )
     }
 }

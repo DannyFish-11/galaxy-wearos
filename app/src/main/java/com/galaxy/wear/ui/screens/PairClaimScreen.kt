@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -29,16 +30,18 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.wear.compose.material.Button
-import androidx.wear.compose.material.ButtonDefaults
 import androidx.wear.compose.material.CircularProgressIndicator
 import androidx.wear.compose.material.MaterialTheme
 import androidx.wear.compose.material.Text
 import com.galaxy.wear.auth.PairClaimClient
 import com.galaxy.wear.auth.PairingMessages
+import com.galaxy.wear.network.AwayFromHome
 import com.galaxy.wear.network.HoldWifi
+import com.galaxy.wear.ui.components.Pill
+import com.galaxy.wear.ui.theme.WhiteSecondary
 import com.ufo.galaxy.network.GatewayDiscovery
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
 /**
@@ -58,7 +61,9 @@ import kotlinx.coroutines.launch
  *
  * @param serverUrl 设置里存着的网关地址；没找到电脑、要输短码时用它。
  * @param onPaired 接上就调用，立刻开始连。参数是接上的那个地址 —— 之后就连它，不是设置里原来那个。
- * @param onDone 这一页可以关了。
+ * @param away 接上之后「出门也能连」差哪一步;不差、或者这块表做不了,就不问。
+ * @param onTurnOnAway 人点了「开启」。返回 true = 要电脑先做,已经交给智能体,去对话页看它回什么。
+ * @param onDone 这一页可以关了,去能说话的那一页。
  */
 @Composable
 fun PairClaimScreen(
@@ -68,8 +73,9 @@ fun PairClaimScreen(
     deviceId: String,
     deviceName: String? = null,
     onPaired: (serverUrl: String) -> Unit,
+    away: StateFlow<AwayFromHome.Step>,
+    onTurnOnAway: () -> Boolean,
     onDone: () -> Unit,
-    onCancelled: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
 
@@ -83,6 +89,8 @@ fun PairClaimScreen(
     var error by remember { mutableStateOf<String?>(null) }
     // 配对成功、但出门直连没开成时的说明：不直接跳走，让人看到原因
     var notice by remember { mutableStateOf<String?>(null) }
+    // 接上了,问一句出门要不要也能连
+    var askAway by remember { mutableStateOf(false) }
 
     val address = found?.wsUrl ?: serverUrl
 
@@ -114,7 +122,11 @@ fun PairClaimScreen(
             if (r.ok) {
                 val why = PairingMessages.tailnetNotice(r.tailnetUnavailableReason)
                 onPaired(address)  // 不等人点「知道了」：手腕一放下就没人点了
-                if (why == null) onDone() else notice = why
+                when {
+                    why != null -> notice = why
+                    away.value == AwayFromHome.Step.UNAVAILABLE || away.value == AwayFromHome.Step.READY -> onDone()
+                    else -> askAway = true
+                }
             } else {
                 // 失败原因分档：可重输 / 要等 / 网络问题 —— 下一步
                 // 该做的事完全不同，糊成一句"失败"等于没说。
@@ -140,68 +152,40 @@ fun PairClaimScreen(
                     Text(shown, style = MaterialTheme.typography.display1, fontFamily = FontFamily.Monospace)
                 }
                 Spacer(Modifier.height(8.dp))
-                Text(
-                    if (waitingForClick) PairingMessages.waitingText(shown) else "正在接入…",
-                    style = MaterialTheme.typography.body2,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.padding(horizontal = 16.dp),
-                )
+                Quiet(if (waitingForClick) PairingMessages.waitingText(shown) else "正在接入…")
                 return@Column
             }
 
-            val tailnetNotice = notice
-            if (tailnetNotice != null) {
-                Text("已接入", style = MaterialTheme.typography.title3, textAlign = TextAlign.Center)
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    tailnetNotice,
-                    style = MaterialTheme.typography.caption2,
-                    color = MaterialTheme.colors.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                )
-                Spacer(Modifier.height(8.dp))
-                Button(
-                    onClick = onDone,
-                    modifier = Modifier.size(width = 72.dp, height = 32.dp),
-                ) { Text("知道了", style = MaterialTheme.typography.caption2) }
+            if (askAway) {
+                AwayOffer(away.collectAsState().value, onTurnOnAway, onDone)
+                return@Column
+            }
+
+            notice?.let {
+                Title("已接入")
+                Quiet(it)
+                Spacer(Modifier.height(10.dp))
+                Pill("知道了", onClick = onDone)
                 return@Column
             }
 
             if (!withCode) {
                 val computer = found
-                if (computer == null) CircularProgressIndicator(modifier = Modifier.size(28.dp))
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    if (computer == null) "正在找同一个 Wi-Fi 里的电脑" else computer.name ?: computer.host,
-                    style = if (computer == null) MaterialTheme.typography.body2 else MaterialTheme.typography.title3,
-                    textAlign = TextAlign.Center,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(horizontal = 16.dp),
-                )
-                error?.let {
-                    Spacer(Modifier.height(4.dp))
-                    Text(it, style = MaterialTheme.typography.caption2, color = MaterialTheme.colors.error, textAlign = TextAlign.Center)
+                if (computer == null) {
+                    CircularProgressIndicator(modifier = Modifier.size(28.dp))
+                    Spacer(Modifier.height(8.dp))
+                    Quiet("正在找同一个 Wi-Fi 里的电脑")
+                } else {
+                    Quiet("找到了")
+                    Title(computer.name ?: computer.host)
                 }
+                error?.let { Wrong(it) }
                 Spacer(Modifier.height(10.dp))
                 if (computer != null) {
-                    Button(onClick = { claim(null) }, modifier = Modifier.size(width = 96.dp, height = 40.dp)) {
-                        Text("连接", style = MaterialTheme.typography.button)
-                    }
-                    Spacer(Modifier.height(6.dp))
+                    Pill("连接") { claim(null) }
+                    Spacer(Modifier.height(8.dp))
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Button(
-                        onClick = { withCode = true; error = null },
-                        colors = ButtonDefaults.secondaryButtonColors(),
-                        modifier = Modifier.size(width = 72.dp, height = 32.dp),
-                    ) { Text("用短码", style = MaterialTheme.typography.caption2) }
-                    Button(
-                        onClick = onCancelled,
-                        colors = ButtonDefaults.secondaryButtonColors(),
-                        modifier = Modifier.size(width = 56.dp, height = 32.dp),
-                    ) { Text("退", style = MaterialTheme.typography.caption2) }
-                }
+                Pill("用短码", quiet = true) { withCode = true; error = null }
                 return@Column
             }
 
@@ -247,32 +231,66 @@ fun PairClaimScreen(
 
             Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Button(
-                    onClick = { if (code.isNotEmpty()) code = code.dropLast(1) },
-                    enabled = code.isNotEmpty(),
-                    colors = ButtonDefaults.secondaryButtonColors(),
-                    modifier = Modifier.size(width = 56.dp, height = 32.dp),
-                ) { Text("删", style = MaterialTheme.typography.caption2) }
-
-                Button(
-                    // 不满 6 位就别让点：点了必然被服务端判无效，而每一次无效都会
-                    // 记进那边按来源的节流，白白消耗重试额度。
-                    enabled = code.length == 6,
-                    onClick = { claim(code) },
-                    modifier = Modifier.size(width = 72.dp, height = 32.dp),
-                ) { Text("接入", style = MaterialTheme.typography.caption2) }
-
-                Button(
-                    onClick = onCancelled,
-                    colors = ButtonDefaults.secondaryButtonColors(),
-                    modifier = Modifier.size(width = 56.dp, height = 32.dp),
-                ) { Text("退", style = MaterialTheme.typography.caption2) }
+                Pill("删", quiet = true) { code = code.dropLast(1) }
+                // 不满 6 位就不给「接入」：点了必然被服务端判无效，而每一次无效都会记进那边按来源的节流。
+                if (code.length == 6) Pill("接入") { claim(code) }
             }
         }
     }
 }
 
 private const val LOOK_AGAIN_MS = 1_500L
+
+@Composable
+private fun Title(text: String) = Text(
+    text,
+    style = MaterialTheme.typography.title1,
+    textAlign = TextAlign.Center,
+    maxLines = 2,
+    overflow = TextOverflow.Ellipsis,
+    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+)
+
+@Composable
+private fun Quiet(text: String) = Text(
+    text,
+    style = MaterialTheme.typography.body2,
+    color = WhiteSecondary,
+    textAlign = TextAlign.Center,
+    modifier = Modifier.padding(horizontal = 20.dp),
+)
+
+@Composable
+private fun Wrong(text: String) = Text(
+    text,
+    style = MaterialTheme.typography.caption1,
+    color = MaterialTheme.colors.error,
+    textAlign = TextAlign.Center,
+    modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+)
+
+/** 接上之后的那一步:出门也能连。选填,「以后再说」之后设置里随时能开。 */
+@Composable
+private fun AwayOffer(step: AwayFromHome.Step, onTurnOn: () -> Boolean, onDone: () -> Unit) {
+    LaunchedEffect(step) {
+        if (step == AwayFromHome.Step.READY || step == AwayFromHome.Step.UNAVAILABLE) {
+            delay(SHOW_READY_MS)
+            onDone()
+        }
+    }
+    val working = step == AwayFromHome.Step.WAITING
+    Title(if (step == AwayFromHome.Step.READY) "出门也能连了" else "出门也能连？")
+    if (step != AwayFromHome.Step.READY) AwayFromHome.text(step)?.let { Quiet(it) }
+    Spacer(Modifier.height(10.dp))
+    if (step == AwayFromHome.Step.READY) return
+    if (!working) {
+        Pill(if (step == AwayFromHome.Step.WRONG_ACCOUNT) "重来" else "开启") { if (onTurnOn()) onDone() }
+        Spacer(Modifier.height(8.dp))
+    }
+    Pill(if (working) "先用着" else "以后再说", quiet = true, onClick = onDone)
+}
+
+private const val SHOW_READY_MS = 1_200L
 
 /**
  * 短码字符网格。

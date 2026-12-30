@@ -4,6 +4,8 @@ import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioManager
 import android.media.MediaRecorder
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import com.galaxy.wear.network.GatewayClient
 import com.ufo.galaxy.shared.protocol.AipMessage
@@ -41,6 +43,11 @@ import org.webrtc.audio.JavaAudioDeviceModule
  * 所以走系统这条路:``VOICE_COMMUNICATION`` 采集源 + ``MODE_IN_COMMUNICATION`` 音频
  * 模式,拿到的是**打电话用的同一条 DSP 链路**(AEC / 降噪 / 增益)。这也是为什么不
  * 自己录 PCM 再塞进 WebSocket:那条路上没有这条链路。
+ *
+ * 只在主线程上动
+ * ------------
+ * 界面、服务、网关消息都从主线程进来;WebRTC 的回调在它自己的线程上,一律用 [onMain] 排回主线程。
+ * 不能用锁:关 PeerConnection 要等 WebRTC 的线程,而那个线程正等着进来报「已关闭」—— 两边互等,整个 App 卡死。
  */
 class VoiceCallController(
     private val context: Context,
@@ -56,6 +63,13 @@ class VoiceCallController(
     private var pc: PeerConnection? = null
     private var micSource: AudioSource? = null
     private var micTrack: AudioTrack? = null
+
+    private val main = Handler(Looper.getMainLooper())
+
+    /** 把 WebRTC 的回调排回主线程;那通电话已经收了就不理。 */
+    private fun onMain(connection: PeerConnection, block: () -> Unit) {
+        main.post { if (pc === connection) block() }
+    }
 
     private var previousAudioMode: Int = AudioManager.MODE_NORMAL
     private var audioModeChanged = false
@@ -82,11 +96,10 @@ class VoiceCallController(
      *
      * 返回 false 表示**没有拨出去**,界面必须据此提示,而不是显示"呼叫中"然后干等。
      */
-    @Synchronized
     fun dial(): Boolean {
         if (signaling.state != CallState.IDLE) return false
         if (!gateway.isConnected()) {
-            end("网关未连接,先连上再拨")
+            end("还没连上电脑，连上再打")
             return false
         }
         return try {
@@ -111,14 +124,12 @@ class VoiceCallController(
     }
 
     /** 挂断。幂等,任何状态下调用都安全 —— 界面、服务、断线三条路都会调它。 */
-    @Synchronized
     fun hangup(reason: String = "user_hangup") {
         signaling.hangup(reason)?.let { send(it) }
         end(reason)
     }
 
     /** 静音本地麦克风。AI 会以为你没说话,而不是听见静音——两者对它是一回事。 */
-    @Synchronized
     fun setMuted(muted: Boolean) {
         micTrack?.setEnabled(!muted)
         _ui.value = _ui.value.copy(muted = muted)
@@ -127,7 +138,6 @@ class VoiceCallController(
     // ── 网关消息 ────────────────────────────────────────────────────────
 
     /** 把一条网关消息喂进来。不是通话消息会被状态机忽略,调用方不必先过滤。 */
-    @Synchronized
     fun onGatewayMessage(msg: AipMessage) {
         when (val ev = signaling.onGatewayMessage(msg)) {
             is CallEvent.Accepted -> onAccepted(ev)
@@ -142,7 +152,7 @@ class VoiceCallController(
     private fun onAccepted(ev: CallEvent.Accepted) {
         val connection = pc ?: return
         connection.setRemoteDescription(
-            LoggingSdpObserver("setRemoteDescription") {
+            LoggingSdpObserver(connection, "setRemoteDescription") {
                 // answer 装不进去 = 这通电话不可能通。必须收尾,否则界面停在"呼叫中"
                 // 而麦克风还开着。
                 hangup("answer 无法装入: $it")
@@ -204,7 +214,8 @@ class VoiceCallController(
             bundlePolicy = PeerConnection.BundlePolicy.MAXBUNDLE
             rtcpMuxPolicy = PeerConnection.RtcpMuxPolicy.REQUIRE
         }
-        return factory?.createPeerConnection(cfg, PeerObserver())
+        val observer = PeerObserver()
+        return factory?.createPeerConnection(cfg, observer)?.also { observer.connection = it }
     }
 
     /**
@@ -224,19 +235,18 @@ class VoiceCallController(
     }
 
     private inner class OfferObserver(private val connection: PeerConnection) : SdpObserver {
-        override fun onCreateSuccess(sdp: SessionDescription) {
+        override fun onCreateSuccess(sdp: SessionDescription) = onMain(connection) {
             connection.setLocalDescription(
-                LoggingSdpObserver("setLocalDescription") { hangup("本地 SDP 设置失败: $it") },
+                LoggingSdpObserver(connection, "setLocalDescription") { hangup("本地 SDP 设置失败: $it") },
                 sdp,
             )
-            // offer 一定要在 setLocalDescription **之后**发吗?不一定,但必须在这里发:
-            // 候选是在 setLocalDescription 之后才开始产的,而 CallSignaling 会把它们
-            // 排队到接通为止,所以这里的顺序不影响正确性,只影响首包时间。
+            // 候选在 setLocalDescription 之后才开始产,CallSignaling 会把它们排队到接通为止,
+            // 所以 offer 现在就发,不用等它设完。
             signaling.dial(sdp.description)?.let { send(it) }
         }
 
         override fun onSetSuccess() = Unit
-        override fun onCreateFailure(error: String) {
+        override fun onCreateFailure(error: String) = onMain(connection) {
             Log.w(TAG, "createOffer 失败: $error")
             hangup("生成通话请求失败: $error")
         }
@@ -245,29 +255,29 @@ class VoiceCallController(
     }
 
     private inner class LoggingSdpObserver(
+        private val connection: PeerConnection,
         private val what: String,
         private val onFailure: (String) -> Unit,
     ) : SdpObserver {
         override fun onCreateSuccess(sdp: SessionDescription) = Unit
         override fun onSetSuccess() = Unit
         override fun onCreateFailure(error: String) = Unit
-        override fun onSetFailure(error: String) {
+        override fun onSetFailure(error: String) = onMain(connection) {
             Log.w(TAG, "$what 失败: $error")
             onFailure(error)
         }
     }
 
     private inner class PeerObserver : PeerConnection.Observer {
-        override fun onIceCandidate(candidate: IceCandidate) {
+        /** 建好 PeerConnection 才知道是哪一通;第一个回调要等发出 offer 之后才会来。 */
+        lateinit var connection: PeerConnection
+
+        override fun onIceCandidate(candidate: IceCandidate) = onMain(connection) {
             signaling.localIce(candidate.sdp, candidate.sdpMid, candidate.sdpMLineIndex)?.let { send(it) }
         }
 
         override fun onConnectionChange(newState: PeerConnection.PeerConnectionState) {
-            when (newState) {
-                PeerConnection.PeerConnectionState.FAILED -> hangup("链路中断")
-                PeerConnection.PeerConnectionState.CLOSED -> end("通话已结束")
-                else -> Unit
-            }
+            if (newState == PeerConnection.PeerConnectionState.FAILED) onMain(connection) { hangup("网络断了，电话掉了") }
         }
 
         // 远端音轨不需要手工接线:它由 AudioDeviceModule 直接播出去。
@@ -306,7 +316,6 @@ class VoiceCallController(
     // ── 收尾 ────────────────────────────────────────────────────────────
 
     /** 释放全部资源并把界面切到已结束。幂等、永不抛出。 */
-    @Synchronized
     fun end(reason: String) {
         runCatching { pc?.close() }.onFailure { Log.w(TAG, "关闭 PeerConnection 失败", it) }
         runCatching { micTrack?.dispose() }
@@ -322,7 +331,6 @@ class VoiceCallController(
      * 彻底释放。**退出通话界面时调**,不是每次挂断都调 —— PeerConnectionFactory 与
      * AudioDeviceModule 建一次要加载原生库,反复建拆会让每次拨号都多等一两秒。
      */
-    @Synchronized
     fun dispose() {
         end("已释放")
         runCatching { factory?.dispose() }

@@ -47,6 +47,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 
 /**
@@ -83,6 +84,7 @@ class GalaxyWearApplication : Application() {
 
         /** 开口说话时没连着,最多等这么久去连(够换两三条路)。 */
         private const val ASK_CONNECT_WAIT_MS = 25_000L
+        private const val ANSWER_WAIT_MS = 45_000L
         private const val LOOK_RECONNECT_INTERVAL_MS = 60_000L
 
         /** 断线时没收到的回答,重连后隔多久去对话里看一眼、最多找多久。 */
@@ -104,7 +106,7 @@ class GalaxyWearApplication : Application() {
         get() = deviceRepository.devices
 
     // LIQUID-ISLAND: real backing state for the DynamicIsland composable —
-    // previously HomeScreen's `islandItems` parameter had no caller-supplied
+    // previously the `islandItems` parameter had no caller-supplied
     // value anywhere, so the fully-built Island/DecisionScreen UI was
     // permanently empty. Populated for real from state_event/decision_request
     // messages in handleLiquidEvent()/handleDecisionRequest() below.
@@ -140,7 +142,7 @@ class GalaxyWearApplication : Application() {
     var conversationOnScreen = false
 
     /** 正在往外发的那句话。[failed]:没连上电脑,没发出去。 */
-    data class Outgoing(val text: String, val failed: Boolean = false)
+    data class Outgoing(val text: String, val conversationId: String = "", val failed: Boolean = false)
 
     private val _outgoing = MutableStateFlow<Outgoing?>(null)
     val outgoing: StateFlow<Outgoing?> = _outgoing.asStateFlow()
@@ -148,28 +150,51 @@ class GalaxyWearApplication : Application() {
     /**
      * 把一句话交给智能体。没连着就先去连,[ASK_CONNECT_WAIT_MS] 内连不上就说没发出去,由人决定要不要再发 ——
      * 不攒着等连上自动补发:隔了半天才执行的「关灯」不是人要的。
+     *
+     * @param conversationId 回的是智能体发来的哪条消息的对话;空的就是接着平常那条说。
      */
-    fun ask(text: String) {
-        if (!isAipClientReady() || !_paired.value || _needsRepair.value) { // 等也等不来
-            _outgoing.value = Outgoing(text, failed = true)
-            return
-        }
-        _outgoing.value = Outgoing(text)
-        appScope.launch {
-            val sent = handOver(
-                ASK_CONNECT_WAIT_MS,
-                connected = {
-                    reconnectNow(waiting = true)
-                    _connectionState.first { it == AIPConnectionState.AUTHENTICATED }
-                },
-                send = { aipClient.sendVoiceQuery(text) },
-            )
-            _outgoing.value = if (sent) null else Outgoing(text, failed = true)
+    fun ask(text: String, conversationId: String = ""): kotlinx.coroutines.Job {
+        val going = Outgoing(text, conversationId)
+        _outgoing.value = going
+        return appScope.launch {
+            val sent = connectAndSend { aipClient.sendVoiceQuery(text, sessionId = conversationId) }
+            _outgoing.value = if (sent) null else going.copy(failed = true)
         }
     }
 
+    /** 没连着就先连上再发;等不来的(没配对、要重新配对)马上返回 false。 */
+    private suspend fun connectAndSend(send: suspend () -> Unit): Boolean =
+        isAipClientReady() && _paired.value && !_needsRepair.value && handOver(
+            ASK_CONNECT_WAIT_MS,
+            connected = {
+                reconnectNow(waiting = true)
+                _connectionState.first { it == AIPConnectionState.AUTHENTICATED }
+            },
+            send = send,
+        )
+
     fun dropOutgoing() {
         _outgoing.value = null
+    }
+
+    /** 录下来的一句话,交给电脑转成文字。转不成时异常里带着给人看的原因。 */
+    suspend fun transcribe(audio: ByteArray, mime: String): Result<String> =
+        askTheComputer("transcribe", com.galaxy.wear.data.AipPureLogic.transcribePayload(audio, mime)).mapCatching { data ->
+            fun text(key: String) = (data[key] as? kotlinx.serialization.json.JsonPrimitive)?.content.orEmpty()
+            text("text").ifBlank { throw Exception(text("error").ifBlank { "没听清" }) }
+        }
+
+    /** 接在这台电脑上的设备。 */
+    suspend fun devices(): Result<List<com.galaxy.wear.data.DeviceInfo>> =
+        askTheComputer("query_devices", JsonObject(emptyMap())).mapCatching { data ->
+            com.galaxy.wear.data.AipPureLogic.parseDeviceList(data["devices"] ?: throw Exception("电脑没给出名单"))
+        }
+
+    private suspend fun askTheComputer(command: String, payload: JsonObject): Result<JsonObject> {
+        val answer = kotlinx.coroutines.CompletableDeferred<JsonObject>()
+        if (!connectAndSend { aipClient.ask(command, payload, answer) }) return Result.failure(Exception("连不上电脑"))
+        val data = withTimeoutOrNull(ANSWER_WAIT_MS) { answer.await() } ?: return Result.failure(Exception("电脑没有回应"))
+        return Result.success(data)
     }
 
     /**
@@ -258,18 +283,32 @@ class GalaxyWearApplication : Application() {
                 override fun forget() = tailnetDaemon.forget()
             },
             now = ::awayStep,
+            // 刚配完对就点「开启」时,连接可能还在建:等它
             send = { url ->
-                try {
-                    aipClient.sendSignIn(url)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    Log.w(TAG, "登录网址没交到电脑: ${e.message}")
-                }
+                val sent = handOver(
+                    ASK_CONNECT_WAIT_MS,
+                    connected = { _connectionState.first { it == AIPConnectionState.AUTHENTICATED } },
+                    send = { aipClient.sendSignIn(url) },
+                )
+                if (!sent) Log.w(TAG, "登录网址没交到电脑")
             },
             reaches = com.galaxy.wear.network.TailnetProtocol::answers,
             onSignedIn = { pairClaimClient.markTailnetJoined(true) },
         )
+    }
+
+    /** 人点了「出门也能连」。返回 true:这一步要电脑先做,已经替人说给智能体了,去对话页看它回什么。 */
+    fun turnOnAway(): Boolean {
+        when (awayFromHome.step.value) {
+            com.galaxy.wear.network.AwayFromHome.Step.COMPUTER_FIRST -> {
+                ask(com.galaxy.wear.network.AwayFromHome.ASK_THE_COMPUTER)
+                return true
+            }
+            com.galaxy.wear.network.AwayFromHome.Step.SIGN_IN,
+            com.galaxy.wear.network.AwayFromHome.Step.WRONG_ACCOUNT -> awayFromHome.signIn()
+            else -> Unit
+        }
+        return false
     }
 
     private fun awayStep(): com.galaxy.wear.network.AwayFromHome.Step {
@@ -947,12 +986,7 @@ class GalaxyWearApplication : Application() {
             val decisionId = payload["decision_id"]?.jsonPrimitive?.content ?: return
             val reason = payload["reason"]?.jsonPrimitive?.content ?: "cancelled"
             Log.i(TAG, "DecisionWithdraw: id=$decisionId reason=$reason")
-            // 通知 id 必须和 WatchNotifications 弹它时用的那个一致 —— 两处都是
-            // decisionId.hashCode()。不一致就收不掉,而且收不掉这件事没有任何报错。
-            androidx.core.app.NotificationManagerCompat.from(this)
-                .cancel(decisionId.hashCode())
-            // 岛上那张决策卡也要一并收掉：别处已经答了，这里再点选项只会答一个已落定的决策。
-            dismissIslandItem(DecisionIslandIds.islandId(decisionId))
+            settleDecision(decisionId)
         } catch (e: Exception) {
             Log.w(TAG, "撤回决策通知失败: ${e.message}")
         }
@@ -968,6 +1002,8 @@ class GalaxyWearApplication : Application() {
             // registered option ids; show the label when present, else the id.
             val optionsArr = payload["options"] as? JsonArray
             val (optionIds, decisionOptions) = parseDecisionOptions(optionsArr)
+            // 电脑等多久。到点它自己定了;「撤回」在断网时送不到,所以手表自己也看着时间
+            val goneAfter = payload["timeout_ms"]?.jsonPrimitive?.longOrNull ?: 0
             Log.i(TAG, "DecisionRequest: id=$decisionId options=${optionIds.size}")
             // 直接弹通知，不经前台服务：手表在后台时 Android 12+ 不许应用启动前台服务，
             // 以前这里去拉前台服务会抛异常、被外层 catch 吞掉，决策通知就此消失。
@@ -979,6 +1015,7 @@ class GalaxyWearApplication : Application() {
                 options = optionIds,
                 // 显示文字必须一并送过去 —— 只送 id 的话通知按钮印的是协议字面量。
                 labels = decisionOptions.map { it.label },
+                goneAfterMs = goneAfter,
             )
 
             pushIslandItem(
@@ -989,43 +1026,32 @@ class GalaxyWearApplication : Application() {
                     source = "OpenClawd",
                     priority = "high",
                     options = decisionOptions,
-                    onOptionSelected = { optionId -> replyToDecision(decisionId, selectedOption = optionId) },
+                    onOptionSelected = { optionId -> answerDecision(decisionId, option = optionId) },
                 )
             )
+            if (goneAfter > 0) appScope.launch {
+                delay(goneAfter)
+                settleDecision(decisionId)
+            }
         } catch (e: Exception) {
             Log.e(TAG, "handleDecisionRequest error: ${e.message}")
         }
     }
 
-    /**
-     * Send a human_input reply for an in-app (DynamicIsland) decision response.
-     * Mirrors ReplyReceiver's notification-action reply path exactly, so both
-     * entry points produce the same wire message.
-     */
-    /** 决策卡上说出来的回答（系统语音识别的结果）。回答的是这条决策，经同一条线上行。 */
-    fun answerDecisionByVoice(decisionId: String, text: String) {
-        replyToDecision(decisionId, voiceInput = text)
+    /** 这件事落定了:通知和手表里的那张卡一起收,哪边答的都一样。 */
+    private fun settleDecision(decisionId: String) {
+        // 通知 id 必须和 WatchNotifications 弹它时用的那个一致 —— 两处都是
+        // decisionId.hashCode()。不一致就收不掉,而且收不掉这件事没有任何报错。
+        androidx.core.app.NotificationManagerCompat.from(this).cancel(decisionId.hashCode())
+        dismissIslandItem(DecisionIslandIds.islandId(decisionId))
     }
 
-    private fun replyToDecision(decisionId: String, selectedOption: String? = null, voiceInput: String? = null) {
+    /** 回答一件等着的事:点的选项,或说的一句话。没交出去就还留在手表上,可以再答。 */
+    fun answerDecision(decisionId: String, option: String? = null, words: String? = null): kotlinx.coroutines.Job =
         appScope.launch {
-            try {
-                val payload = buildJsonObject {
-                    put("decision_id", decisionId)
-                    selectedOption?.let { put("selected_option", it) }
-                    voiceInput?.let { put("voice_input", it) }
-                    put("device", "wear_os")
-                    put("timestamp", System.currentTimeMillis())
-                }
-                aipClient.sendCommand("human_input", payload)
-                Log.i(TAG, "Human input sent to mesh (in-app): decision=$decisionId")
-            } catch (e: Exception) {
-                Log.e(TAG, "Failed to send human input (in-app): ${e.message}")
-            } finally {
-                dismissIslandItem(DecisionIslandIds.islandId(decisionId))
-            }
+            val sent = connectAndSend { aipClient.sendHumanInput(decisionId, selectedOption = option, voiceInput = words) }
+            if (sent) settleDecision(decisionId) else Log.w(TAG, "回答没交出去: decision=$decisionId")
         }
-    }
 
     private var lostAnswers: kotlinx.coroutines.Job? = null
 
@@ -1275,7 +1301,7 @@ class GalaxyWearApplication : Application() {
             wifi && tailnet != null -> "Wi-Fi + $tailnet"
             wifi -> "Wi-Fi"
             tailnet != null -> tailnet
-            else -> "No network"
+            else -> "没有 Wi-Fi"
         }
     }
 

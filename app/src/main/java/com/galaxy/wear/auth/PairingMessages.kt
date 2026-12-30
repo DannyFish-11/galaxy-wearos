@@ -33,7 +33,7 @@ object PairingMessages {
         "need_code" -> "这里要用配对码"
         "need_code_or_link" -> "先输入短码"
         null, "", "claim_rejected" -> "码无效或已过期"
-        else -> if (error.startsWith("bad_response")) "网关回应异常" else "码无效或已过期"
+        else -> if (error.startsWith("bad_response")) "电脑回应异常" else "码无效或已过期"
     }
 
     /**
@@ -42,8 +42,8 @@ object PairingMessages {
      * @param reason 网关 `tailnet_join_unavailable.reason`
      */
     fun tailnetNotice(reason: String?): String? {
-        if (reason.isNullOrEmpty()) return null
-        if (reason == "no_headscale_url") return "想出门也能连：在设置里点「出门也能连」。在家的局域网直连不受影响"
+        // 没有自己的 headscale 是常态:配对页接下来那一步(AwayFromHome)就是用免费的 Tailscale 账号登录
+        if (reason.isNullOrEmpty() || reason == "no_headscale_url") return null
         val why = when (reason) {
             "no_api_key" -> "智能体那边还没配 headscale"
             "api_key_rejected" -> "智能体那边的 headscale 密钥已失效"
@@ -58,7 +58,7 @@ object PairingMessages {
     }
 
     /**
-     * 「自动发现网关」没找到时对人说的话。
+     * 「自动找电脑」没找到时对人说的话。
      *
      * 只说「未发现网关」，人就只会反复点。智能体一直往局域网广播自己（不看任何模式），
      * 找不到最常见的原因是手表和它不在同一个 Wi-Fi（或路由器挡了组播）。

@@ -25,10 +25,10 @@ object CallEndNotice {
     /** 返回要显示给人的一句话；正常结束返回 null。 */
     fun of(reason: String): String? = when {
         reason in NORMAL_ENDS -> null
-        reason == "unauthenticated" -> "网关还不认这块表，先在设置里重新配对"
-        reason == "connection_closed" -> "与网关的连接断了"
-        reason == "sdp_negotiation_failed" -> "通话协商失败，稍后再试"
-        reason.startsWith("webrtc_") -> "通话链路中断"
+        reason == "unauthenticated" -> "电脑还不认这块表，先在设置里重新配对"
+        reason == "connection_closed" -> "和电脑的连接断了"
+        reason == "sdp_negotiation_failed" -> "没接通，稍后再试"
+        reason.startsWith("webrtc_") -> "网络断了，电话掉了"
         else -> reason
     }
 }

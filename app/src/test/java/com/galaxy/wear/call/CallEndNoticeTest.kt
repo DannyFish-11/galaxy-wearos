@@ -25,18 +25,18 @@ class CallEndNoticeTest {
 
     @Test
     fun `machine codes from the gateway are put in words`() {
-        assertEquals("网关还不认这块表，先在设置里重新配对", CallEndNotice.of("unauthenticated"))
-        assertEquals("与网关的连接断了", CallEndNotice.of("connection_closed"))
-        assertEquals("通话协商失败，稍后再试", CallEndNotice.of("sdp_negotiation_failed"))
-        assertEquals("通话链路中断", CallEndNotice.of("webrtc_failed"))
-        assertEquals("通话链路中断", CallEndNotice.of("webrtc_closed"))
+        assertEquals("电脑还不认这块表，先在设置里重新配对", CallEndNotice.of("unauthenticated"))
+        assertEquals("和电脑的连接断了", CallEndNotice.of("connection_closed"))
+        assertEquals("没接通，稍后再试", CallEndNotice.of("sdp_negotiation_failed"))
+        assertEquals("网络断了，电话掉了", CallEndNotice.of("webrtc_failed"))
+        assertEquals("网络断了，电话掉了", CallEndNotice.of("webrtc_closed"))
     }
 
     @Test
     fun `reasons that are already words are passed through`() {
-        val why = "没有可用的实时语音后端(未配置 provider key,或建连失败)"
+        val why = "电脑的实时语音没开起来,去电脑面板看「全双工语音由谁来说」"
         assertEquals(why, CallEndNotice.of(why))
-        assertNotNull(CallEndNotice.of("网关未连接,先连上再拨"))
+        assertNotNull(CallEndNotice.of("还没连上电脑，连上再打"))
     }
 
     // ── 接线：服务把原因留下来，界面读得到 ───────────────────────────────
@@ -55,7 +55,7 @@ class CallEndNoticeTest {
         val dispose = onDestroy.indexOf("_controller.value?.dispose()")
         assertTrue("onDestroy 里没找到留下失败原因的那一行", keep >= 0)
         assertTrue("dispose() 会把原因覆盖成「已释放」，必须先取原因", dispose > keep)
-        assertTrue("没连上网关就起不了通话，这条原因也要留", svc.contains("手表还没连上网关"))
+        assertTrue("没连上网关就起不了通话，这条原因也要留", svc.contains("还没连上电脑"))
         assertTrue("新一通开始要清掉上一通的提示", svc.contains("_lastFailure.value = null"))
     }
 

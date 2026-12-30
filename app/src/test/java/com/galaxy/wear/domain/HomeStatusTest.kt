@@ -20,9 +20,9 @@ class HomeStatusTest {
             AIPConnectionState.CONNECTED to (StatusTone.CONNECTING to "连接中…"),
             AIPConnectionState.CONNECTING to (StatusTone.CONNECTING to "连接中…"),
             AIPConnectionState.DISCONNECTED to (StatusTone.OFFLINE to "未连接"),
-            AIPConnectionState.ERROR to (StatusTone.OFFLINE to "连接出错"),
+            AIPConnectionState.ERROR to (StatusTone.OFFLINE to "连不上电脑"),
         )
-        assertEquals("新增连接态必须同时决定它在首页上叫什么", AIPConnectionState.values().toSet(), expected.keys)
+        assertEquals("新增连接态必须同时决定它在界面上叫什么", AIPConnectionState.values().toSet(), expected.keys)
         for ((state, want) in expected) {
             val s = HomeStatus.of(state, needsRepair = false, pending = 0)
             assertEquals(state.name, want.first, s.tone)
@@ -41,10 +41,10 @@ class HomeStatusTest {
 
     @Test
     fun `pending items are counted and never negative`() {
-        assertNull(HomeStatus.of(AIPConnectionState.AUTHENTICATED, false, 0).detail)
-        assertEquals("3 条待处理", HomeStatus.of(AIPConnectionState.AUTHENTICATED, false, 3).detail)
+        assertEquals("已连接", HomeStatus.of(AIPConnectionState.AUTHENTICATED, false, 0).line)
+        assertEquals("已连接 · 3 件事等你", HomeStatus.of(AIPConnectionState.AUTHENTICATED, false, 3).line)
         assertEquals(0, HomeStatus.of(AIPConnectionState.AUTHENTICATED, false, -2).pending)
-        assertNull(HomeStatus.of(AIPConnectionState.AUTHENTICATED, false, -2).detail)
+        assertEquals("已连接", HomeStatus.of(AIPConnectionState.AUTHENTICATED, false, -2).line)
     }
 
     @Test

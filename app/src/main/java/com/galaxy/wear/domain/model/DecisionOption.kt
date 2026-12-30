@@ -14,15 +14,8 @@ package com.galaxy.wear.domain.model
  * @param id            回传给 V2 的**协议 id**(如 `approve`/`deny`)。
  * @param label         给人看的**显示文字**(如「批准」)。两者不可混用 ——
  *                      通知按钮曾经把 id 直接当文字印在手腕上。
- * @param iconRes       图标资源 id;``0`` 表示「没指定,由界面自己挑」。
- *                      刻意**不**默认成 `android.R.drawable.*` —— 领域模型引用
- *                      `android.R` 就不再是领域模型了,纯 JVM 环境下连编译都过不去,
- *                      这段纯解析逻辑也就写不了单测。默认值留给界面层决定。
- * @param isDestructive 是否为破坏性选项,供界面做视觉区分。
  */
 data class DecisionOption(
     val id: String,
     val label: String,
-    val iconRes: Int = 0,
-    val isDestructive: Boolean = false,
 )

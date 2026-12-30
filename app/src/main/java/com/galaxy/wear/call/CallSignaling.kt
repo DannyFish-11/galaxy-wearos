@@ -182,7 +182,7 @@ class CallSignaling(private val deviceId: String) {
         // 当前这通的 PeerConnection 弄坏,所以直接丢。
         if (state != CallState.DIALING) return CallEvent.Ignored
         val sdp = payload.str("sdp")
-        if (sdp.isEmpty()) return CallEvent.Ended("网关回了空的 answer")
+        if (sdp.isEmpty()) return CallEvent.Ended("电脑没接起来，稍后再试")
         callId = payload.str("call_id")
         state = CallState.IN_CALL
         return CallEvent.Accepted(callId, sdp, payload.str("provider"))

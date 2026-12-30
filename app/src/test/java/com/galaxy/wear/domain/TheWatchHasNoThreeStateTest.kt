@@ -9,7 +9,7 @@ import org.junit.Test
  * 三态（静默 / 临界 / 显现）是电脑上的一种东西，不是手表的。
  *
  * 手表在这套系统里是中心智能体的「成员」：向智能体说话、听智能体提问、登记并回应它下发的动作、
- * 通话。它既不往三态上推，三态也不往它身上推。首页该回答的是「连着没有、要不要重新配对、
+ * 通话。它既不往三态上推，三态也不往它身上推。手表上该回答的是「连着没有、要不要重新配对、
  * 有几件事在等我」（[HomeStatus]）。
  *
  * 这条守卫钉的是**不会悄悄长回来**：谁把相位类、相位上行、相位点又加回手表，这里就红。
@@ -60,27 +60,26 @@ class TheWatchHasNoThreeStateTest {
     }
 
     @Test
-    fun `home, tile and the ongoing notification all read the same HomeStatus`() {
-        val home = source("ui/screens/HomeScreen.kt")
+    fun `the conversation page, the tile and the ongoing notification all read the same HomeStatus`() {
+        val page = source("ui/screens/ConversationScreen.kt")
         val tile = source("tile/GalaxyTileService.kt")
-        val service = source("service/GalaxyWearService.kt")
-        val main = source("MainActivity.kt")
-        assertTrue("首页要拿 HomeStatus", home.contains("status: HomeStatus"))
+        // 在页里算,不从导航那边传进来:传进来的会停在旧的那份,断了线顶上还写着「已连接」
+        assertTrue("对话页要把连接 / 重新配对 / 待办交给 HomeStatus", page.contains("HomeStatus.of(connection, needsRepair"))
+        assertFalse("状态不能由 MainActivity 算好了传给对话页", source("MainActivity.kt").contains("HomeStatus.of("))
         assertTrue("Tile 要用 HomeStatus", tile.contains("HomeStatus.of("))
-        assertTrue("常驻通知要用 HomeStatus", service.contains("HomeStatus.of("))
-        assertTrue("MainActivity 要把连接 / 重新配对 / 待办交给 HomeStatus", main.contains("HomeStatus.of(connection, needsRepair"))
+        assertTrue("常驻通知要用 HomeStatus", source("service/GalaxyWearService.kt").contains("HomeStatus.of("))
         // 两个渲染器必须从同一处取色
-        assertTrue(source("ui/screens/HomeScreen.kt").contains("StatusVisual.argbLong("))
+        assertTrue(page.contains("StatusVisual.argbLong("))
         assertTrue(tile.contains("StatusVisual.argb("))
     }
 
     @Test
-    fun `a watch that needs pairing again can get there from the home screen`() {
-        val home = source("ui/screens/HomeScreen.kt")
+    fun `a watch that needs pairing again can get there from the first page`() {
+        val page = source("ui/screens/ConversationScreen.kt")
         val main = source("MainActivity.kt")
-        assertTrue("首页要有去配对的入口(没配过、要重新配都走它)", home.contains("status.pair?.let"))
-        assertTrue("没配过对的表首页要知道自己没配过", main.contains("paired = paired"))
-        assertTrue("入口要真的去配对页", main.contains("onRepair = { navController.navigate(\"auth\") }"))
+        assertTrue("对话页要有去配对的入口(没配过、要重新配都走它)", page.contains("Pill(status.pair, onClick = onPair)"))
+        assertTrue("没配过对的表要知道自己没配过", page.contains("paired = paired"))
+        assertTrue("入口要真的去配对页", main.contains("onPair = { navController.navigate(\"auth\") }"))
     }
 
     @Test

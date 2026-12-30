@@ -11,6 +11,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.RemoteInput
 import com.galaxy.wear.domain.pairOptionLabels
+import com.galaxy.wear.MainActivity
 import com.galaxy.wear.receiver.ReplyReceiver
 import com.galaxy.wear.ui.HapticType
 import com.galaxy.wear.ui.HapticVocabulary
@@ -61,6 +62,11 @@ object WatchNotifications {
             (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0)
 
     private fun fixedFlags(): Int = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+
+    /** 点通知本身:进到对话,接着看、接着说。 */
+    private fun openConversation(context: Context): PendingIntent = PendingIntent.getActivity(
+        context, 1, Intent(context, MainActivity::class.java).setAction(MainActivity.ACTION_CONVERSATION), fixedFlags(),
+    )
 
     /** 创建两条渠道。重复调用无害。 */
     fun ensureChannels(context: Context) {
@@ -126,6 +132,8 @@ object WatchNotifications {
         decisionId: String,
         options: List<String>,
         labels: List<String> = emptyList(),
+        /** 过了这么久电脑就自己定了,通知由系统收掉。0 = 一直留着。 */
+        goneAfterMs: Long = 0,
     ): Boolean = try {
         ensureChannels(context)
 
@@ -167,6 +175,7 @@ object WatchNotifications {
         wearableExtender.addAction(replyAction)
 
         val builder = NotificationCompat.Builder(context, CHANNEL_ID_DECISIONS)
+            .setContentIntent(openConversation(context))
             .setContentTitle("⚠ $title")
             .setContentText(summary)
             .setSmallIcon(android.R.drawable.ic_dialog_alert)
@@ -176,6 +185,7 @@ object WatchNotifications {
             .setVibrate(HapticVocabulary.patternFor(HapticType.DECISION_PROMPT).toWaveformTimings())
             .setAutoCancel(true)
             .extend(wearableExtender)
+        if (goneAfterMs > 0) builder.setTimeoutAfter(goneAfterMs)
 
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         nm.notify(decisionId.hashCode(), builder.build())
@@ -212,6 +222,7 @@ object WatchNotifications {
         ensureChannels(context)
 
         val builder = NotificationCompat.Builder(context, CHANNEL_ID_MESSAGES)
+            .setContentIntent(openConversation(context))
             .setContentTitle(title.ifBlank { "Galaxy" })
             .setContentText(text)
             // 手表屏幕窄,长消息不展开就只剩第一行。

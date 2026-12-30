@@ -106,8 +106,8 @@ class AgentMessageNotificationIsNotAnAlarmTest {
         val messageReplyBody = receiver.substringAfter("private fun handleMessageReply(")
 
         assertTrue(
-            "消息回复没有走 sendVoiceQuery —— 那条路顺带会把这句话记进会话上下文",
-            messageReplyBody.contains("sendVoiceQuery"),
+            "消息回复没有走 app.ask —— 那条路会记进会话,发不出去也看得见",
+            messageReplyBody.contains("app.ask(replyText, conversationId)"),
         )
         assertFalse(
             "消息回复发成了 human_input —— 服务端会因为匹配不到 decision_id 而静默丢弃",

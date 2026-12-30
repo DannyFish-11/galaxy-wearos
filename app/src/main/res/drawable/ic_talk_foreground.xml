@@ -1,0 +1,4 @@
+<!-- 「跟它说话」入口的图标前景:白底上的黑话筒(ic_mic),和主图标(黑底白 G)一眼分得开。 -->
+<inset xmlns:android="http://schemas.android.com/apk/res/android"
+    android:drawable="@drawable/ic_mic"
+    android:inset="30%" />

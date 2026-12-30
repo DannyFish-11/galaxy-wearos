@@ -95,10 +95,13 @@ class AwayFromHome(
         /** 没人去点就停下,不让手表一直开着无线电等。 */
         const val WAIT_MS = 10L * 60L * 1000L
 
+        /** 电脑自己还没进内网时,替人对智能体说的那句(它会在电脑上打开登录页)。 */
+        const val ASK_THE_COMPUTER = "我要让手表出门也能连"
+
         fun text(step: Step): String? = when (step) {
             Step.UNAVAILABLE -> null
-            Step.COMPUTER_FIRST -> "先对智能体说「我要让手表出门也能连」"
-            Step.SIGN_IN -> "点这里,在电脑上登录 Tailscale"
+            Step.COMPUTER_FIRST -> "电脑要先登录 Tailscale，点一下让它打开登录页"
+            Step.SIGN_IN -> "在电脑上登录 Tailscale，点一下确认"
             Step.WAITING -> "电脑上打开了登录页,点一下确认"
             Step.WRONG_ACCOUNT -> "这个账号里找不到电脑,换成电脑的账号重来"
             Step.READY -> "已开启"

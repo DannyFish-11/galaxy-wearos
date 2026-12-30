@@ -1,31 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!--
-  Galaxy Tile Preview: brand "G" logo with one connection-status dot.
-  (The tile shows the watch's link to the agent, not the desktop's three-state.)
--->
+<!-- 选小卡片时看到的样子:和真的那张一样,一颗白色话筒。 -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="200dp"
     android:height="200dp"
     android:viewportWidth="200"
     android:viewportHeight="200">
-    <!-- Dark background -->
-    <path
-        android:fillColor="#000000"
-        android:pathData="M0,0h200v200h-200z" />
-
-    <!-- Galaxy "G" logo -->
-    <path
-        android:fillColor="#E0E0E0"
-        android:pathData="M100,45C70,45 45,70 45,100C45,130 70,155 100,155C125,155 145,140 152,120L125,120C120,130 110,135 100,135C82,135 68,119 68,100C68,81 82,65 100,65C110,65 118,70 123,77L100,77L100,95L155,95L155,45L135,45L135,58C125,50 113,45 100,45Z" />
-
-    <!-- Connection dot (connected) -->
+    <path android:fillColor="#000000" android:pathData="M0,0h200v200h-200z" />
     <path
         android:fillColor="#F5F5F7"
-        android:pathData="M100,175m-8,0a8,8 0,1 1,16 0a8,8 0,1 1,-16 0" />
-
-    <!-- Subtle accent ring -->
-    <path
-        android:strokeColor="#333333"
-        android:strokeWidth="2"
-        android:pathData="M100,25m-70,0a70,70 0,1 1,140 0a70,70 0,1 1,-140 0" />
+        android:pathData="M100,100m-34,0a34,34 0,1 1,68 0a34,34 0,1 1,-68 0" />
+    <group android:translateX="82" android:translateY="82" android:scaleX="1.5" android:scaleY="1.5">
+        <path android:fillColor="#0A0A0B" android:pathData="M12,14c1.66,0 2.99,-1.34 2.99,-3L15,5c0,-1.66 -1.34,-3 -3,-3S9,3.34 9,5v6c0,1.66 1.34,3 3,3zM17.3,11c0,3 -2.54,5.1 -5.3,5.1S6.7,14 6.7,11L5,11c0,3.41 2.72,6.23 6,6.72L11,21h2v-3.28c3.28,-0.48 6,-3.3 6,-6.72h-1.7z" />
+    </group>
 </vector>

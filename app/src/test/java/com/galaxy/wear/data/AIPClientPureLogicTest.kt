@@ -282,7 +282,7 @@ class AIPClientPureLogicTest {
     fun `AIPClient 仍然委派到这里,而不是自己又抄了一份`() {
         // 委派断了的话,线上跑的是另一份实现,而这些测试还在绿 —— 最坏的那种绿。
         val src = File(locateMainSourceRoot(), "com/galaxy/wear/data/AIPClient.kt").readText()
-        for (fn in listOf("buildWsUrl", "parseDeviceList", "unpackMsgpack", "packMsgpack")) {
+        for (fn in listOf("buildWsUrl", "unpackMsgpack", "packMsgpack")) {
             assertTrue(
                 "AIPClient 不再把 $fn 委派给 AipPureLogic 了",
                 src.contains("AipPureLogic.$fn("),

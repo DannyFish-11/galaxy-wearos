@@ -9,8 +9,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * ReplyReceiver — 处理 WearOS 决策通知回复
@@ -41,6 +40,9 @@ class ReplyReceiver : BroadcastReceiver() {
         const val EXTRA_MESSAGE_ID = "message_id"
         const val EXTRA_CONVERSATION_ID = "conversation_id"
         const val TAG = "ReplyReceiver"
+
+        /** 系统只给广播十秒左右;到点先交还,剩下的由 App 自己接着送。 */
+        private const val BROADCAST_MS = 9_000L
     }
 
     override fun onReceive(context: Context, intent: Intent) {
@@ -82,25 +84,7 @@ class ReplyReceiver : BroadcastReceiver() {
         scope.launch {
             try {
                 val app = context.applicationContext as GalaxyWearApplication
-                // Guard: aipClient is lateinit — accessing it before Application
-                // init completes throws UninitializedPropertyAccessException.
-                if (!app.isAipClientReady()) {
-                    Log.e(TAG, "AIPClient not initialized — dropping human input")
-                    return@launch
-                }
-
-                val payload = buildJsonObject {
-                    put("decision_id", decisionId)
-                    optionId?.let { put("selected_option", it) }
-                    voiceInput?.let { put("voice_input", it) }
-                    put("device", "wear_os")
-                    put("timestamp", System.currentTimeMillis())
-                }
-
-                app.aipClient.sendCommand("human_input", payload)
-                Log.i(TAG, "Human input sent to mesh: decision=$decisionId")
-            } catch (e: Exception) {
-                Log.e(TAG, "Failed to send human input: ${e.message}")
+                withTimeoutOrNull(BROADCAST_MS) { app.answerDecision(decisionId, option = optionId, words = voiceInput).join() }
             } finally {
                 pendingResult.finish()
             }
@@ -110,12 +94,7 @@ class ReplyReceiver : BroadcastReceiver() {
     /**
      * 在消息通知上直接回复。
      *
-     * 走 [com.galaxy.wear.data.AIPClient.sendVoiceQuery] —— 和用户对着手表说话
-     * 同一条路。这一点很要紧:sendVoiceQuery 本身会把这句话记进会话上下文,
-     * 所以**从通知里回的话也会出现在会话列表里**。
-     *
-     * 若改成自己拼一条命令发出去,这句话就只上了行、没进本地会话 ——
-     * 用户在通知里回完,回头翻记录却找不到自己说过什么。
+     * 和对着手表说话同一条路([GalaxyWearApplication.ask]):记进会话,没连着就先连,发不出去会留在对话页上。
      */
     private fun handleMessageReply(context: Context, intent: Intent) {
         val messageId = intent.getStringExtra(EXTRA_MESSAGE_ID).orEmpty()
@@ -142,14 +121,7 @@ class ReplyReceiver : BroadcastReceiver() {
         CoroutineScope(Dispatchers.IO + SupervisorJob()).launch {
             try {
                 val app = context.applicationContext as GalaxyWearApplication
-                if (!app.isAipClientReady()) {
-                    Log.e(TAG, "AIPClient 未就绪 —— 这句回复发不出去")
-                    return@launch
-                }
-                app.aipClient.sendVoiceQuery(replyText, sessionId = conversationId)
-                Log.i(TAG, "消息回复已发出: message=$messageId")
-            } catch (e: Exception) {
-                Log.e(TAG, "消息回复发送失败: ${e.message}")
+                withTimeoutOrNull(BROADCAST_MS) { app.ask(replyText, conversationId).join() }
             } finally {
                 pendingResult.finish()
             }

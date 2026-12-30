@@ -1,5 +1,6 @@
 package com.galaxy.wear
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -21,15 +22,12 @@ import androidx.wear.compose.navigation.SwipeDismissableNavHost
 import androidx.wear.compose.navigation.composable
 import androidx.wear.compose.navigation.rememberSwipeDismissableNavController
 import com.galaxy.wear.auth.PairClaimClient
-import com.galaxy.wear.domain.HomeStatus
 import com.galaxy.wear.service.GalaxyWearService
 import com.galaxy.wear.ui.screens.PairClaimScreen
 import com.galaxy.wear.ui.screens.CallScreen
 import com.galaxy.wear.ui.screens.ConversationScreen
 import com.galaxy.wear.ui.screens.DevicesScreen
-import com.galaxy.wear.ui.screens.HomeScreen
 import com.galaxy.wear.ui.screens.SettingsScreen
-import com.galaxy.wear.ui.screens.VoiceScreen
 import com.galaxy.wear.ui.theme.GalaxyWearTheme
 import com.ufo.galaxy.shared.protocol.DeviceIdProvider
 import kotlinx.coroutines.CoroutineScope
@@ -39,16 +37,29 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.isActive
 
 /**
- * Main Wear OS Activity — Galaxy Watch Entry Point
+ * 手表 App 唯一的界面入口:打开就是对话页,其余几页(配对、通话、设备、设置)从那里进、划走就回来。
  *
- * W3-FIX: Added lifecycle-aware coroutine scope to prevent Activity leaks.
- * W4-FIX: Added AmbientLifecycleObserver for Always-on display support.
- *
- * Navigation:
- *   home → agents → voice → settings
- * All screens follow Wear OS circular design guidelines.
+ * 从「跟它说话」([TALK_NOW]:桌面图标、双击实体键、小卡片)进来时,对话页马上开始听。
  */
 class MainActivity : ComponentActivity() {
+
+    /** 被「跟它说话」叫起来、还没开始听。 */
+    private val talkNow = mutableStateOf(false)
+    /** 要回到对话页(点了通知,或者被叫起来说话时人正停在别的页)。 */
+    private val toConversation = mutableStateOf(false)
+
+    private fun wants(intent: Intent) {
+        // 从最近任务里翻回来的是当初那个 intent,不是人又叫了一次
+        if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
+        talkNow.value = intent.component?.className == TALK_NOW
+        toConversation.value = talkNow.value || intent.action == ACTION_CONVERSATION
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        wants(intent)
+    }
 
     // W3-FIX: Activity-bound coroutine scope, cancelled in onDestroy()
     private val activityScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -120,8 +131,10 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        // ROUND-2-FIX + 可打扰性传感:首次启动一次性请求通知与心率权限。
-        requestMissingPermissions()
+        if (savedInstanceState == null) wants(intent)
+
+        // 叫起来说话的时候不拿授权框挡着,下次平常打开再问
+        if (!talkNow.value) requestMissingPermissions()
 
         // 拉起常驻服务。应用在前台时启动前台服务是被允许的；等到后台再启动会被 Android 12+ 拒绝。
         // 此前只有开机 / 覆盖安装才会拉它，装完不重启就一直没有 —— 进程没有保活，抬腕之外的时间
@@ -161,11 +174,6 @@ class MainActivity : ComponentActivity() {
                 DisposableEffect(pairClaimClient) {
                     onDispose { pairClaimClient.dispose() }
                 }
-                val connection by app.connectionState.collectAsState()
-                val needsRepair by app.needsRepair.collectAsState()
-                val islandItems by app.islandItems.collectAsState()
-                val paired by app.paired.collectAsState()
-                val homeStatus = HomeStatus.of(connection, needsRepair, pending = islandItems.size, paired = paired)
                 // W4-FIX: Read ambient state to control animations
                 val ambient by isAmbient
 
@@ -174,56 +182,49 @@ class MainActivity : ComponentActivity() {
                         .fillMaxSize()
                         .background(Color.Black)
                 ) {
+                    // 刚接上电脑,还没说过第一句
+                    var welcome by remember { mutableStateOf(false) }
+                    LaunchedEffect(toConversation.value) {
+                        if (toConversation.value) {
+                            welcome = false
+                            navController.popBackStack("conversation", inclusive = false)
+                        }
+                        toConversation.value = false
+                    }
                     SwipeDismissableNavHost(
                         navController = navController,
-                        startDestination = "home",
+                        startDestination = "conversation",
                         modifier = Modifier.fillMaxSize()
                     ) {
-                        composable("home") {
-                            HomeScreen(
-                                status = homeStatus,
+                        composable("conversation") {
+                            ConversationScreen(
                                 isAmbient = ambient,
-                                onDevices = { navController.navigate("agents") },
-                                onVoice = { navController.navigate("voice") },
+                                welcome = welcome,
+                                onWelcomed = { welcome = false },
+                                talkNow = talkNow.value,
+                                onTalkStarted = { talkNow.value = false },
                                 onCall = { navController.navigate("call") },
-                                onConversation = { navController.navigate("conversation") },
+                                onDevices = { navController.navigate("agents") },
                                 onSettings = { navController.navigate("settings") },
-                                onRepair = { navController.navigate("auth") },
-                                islandItems = islandItems,
+                                onPair = { navController.navigate("auth") },
                             )
                         }
                         composable("agents") {
-                            DevicesScreen(
-                                isAmbient = ambient,
-                                onBack = { navController.popBackStack() }
-                            )
+                            DevicesScreen()
                         }
-                        composable("voice") {
-                            VoiceScreen(
-                                isAmbient = ambient,
-                                // 说完就到会话页等回答,在那里接着说
-                                onAsked = { navController.navigate("conversation") { popUpTo("home") } },
-                                onBack = { navController.popBackStack() }
-                            )
-                        }
-                        // 实时通话。与 "voice"(按住说话,一问一答)是两条路:那条适合
-                        // 说一句就完事,这条适合像打电话一样来回聊。
+                        // 实时通话:像打电话一样来回聊。说一句、等一句的在对话页。
                         composable("call") {
                             CallScreen(
                                 isAmbient = ambient,
                                 onBack = { navController.popBackStack() }
                             )
                         }
-                        // 会话记录。手表此前是一次性的:说一句答一句,答完就没了 ——
-                        // 这一屏是唯一能回答"它刚才说什么来着"的地方。
-                        composable("conversation") {
-                            ConversationScreen(isAmbient = ambient)
-                        }
                         composable("settings") {
                             SettingsScreen(
                                 isAmbient = ambient,
                                 onBack = { navController.popBackStack() },
-                                onLogin = { navController.navigate("auth") }
+                                onLogin = { navController.navigate("auth") },
+                                onConversation = { navController.popBackStack("conversation", inclusive = false) },
                             )
                         }
                         // 设备接入界面。三仓统一到 /api/v1/pair/claim 之后，这里不再是
@@ -246,12 +247,12 @@ class MainActivity : ComponentActivity() {
                                         app.loginWithToken(pairedWith, it)
                                     }
                                 },
+                                away = app.awayFromHome.step,
+                                onTurnOnAway = app::turnOnAway,
                                 onDone = {
-                                    navController.navigate("home") {
-                                        popUpTo("home") { inclusive = true }
-                                    }
+                                    welcome = true
+                                    navController.popBackStack("conversation", inclusive = false)
                                 },
-                                onCancelled = { navController.popBackStack() }
                             )
                         }
                     }
@@ -267,5 +268,12 @@ class MainActivity : ComponentActivity() {
         }
         lifecycle.removeObserver(lifecycleObserver)
         super.onDestroy()
+    }
+
+    companion object {
+        /** 点通知进来:回到对话页。 */
+        const val ACTION_CONVERSATION = "com.galaxy.wear.CONVERSATION"
+        /** 清单里「跟它说话」那个桌面入口(activity-alias)。 */
+        const val TALK_NOW = "com.galaxy.wear.TalkNow"
     }
 }

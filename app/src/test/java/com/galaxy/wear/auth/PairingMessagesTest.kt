@@ -32,7 +32,7 @@ class PairingMessagesTest {
         for (e in listOf(null, "", "claim_rejected", "something_new")) {
             assertEquals(e, "码无效或已过期", PairingMessages.claimErrorText(e))
         }
-        assertEquals("网关回应异常", PairingMessages.claimErrorText("bad_response_502"))
+        assertEquals("电脑回应异常", PairingMessages.claimErrorText("bad_response_502"))
     }
 
     @Test
@@ -43,7 +43,8 @@ class PairingMessagesTest {
 
     @Test
     fun `a missing tailnet is explained and the home lan is reassured`() {
-        assertTrue(PairingMessages.tailnetNotice("no_headscale_url")!!.contains("出门也能连"))
+        // 没有自己的 headscale 不是毛病:下一步就是用免费账号登录,不弹说明
+        assertNull(PairingMessages.tailnetNotice("no_headscale_url"))
         for (reason in listOf(
             "no_api_key", "api_key_rejected", "headscale_unreachable",
             "headscale_error", "no_such_user", "desktop_not_on_tailnet",

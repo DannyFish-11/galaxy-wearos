@@ -16,12 +16,3 @@ data class DeviceInfo(
     val lastSeen: Long = System.currentTimeMillis(),
     val extra: JsonElement? = null,
 )
-
-/**
- * DeviceListResult — 设备列表查询结果
- */
-sealed class DeviceListResult {
-    data class Success(val devices: List<DeviceInfo>) : DeviceListResult()
-    data class Error(val message: String) : DeviceListResult()
-    object Loading : DeviceListResult()
-}

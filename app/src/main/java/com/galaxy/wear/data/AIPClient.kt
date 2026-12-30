@@ -554,6 +554,17 @@ class AIPClient(
         }
     }
 
+    /** 问了电脑、在等答案的那些:相关 id → 等着的人。 */
+    private val waitingForAnswer = java.util.concurrent.ConcurrentHashMap<String, kotlinx.coroutines.CompletableDeferred<JsonObject>>()
+
+    /** 向电脑要一样东西(不是说给智能体听的话,不进对话)。回包的 `data` 交给 [answer]。 */
+    suspend fun ask(command: String, payload: JsonObject, answer: kotlinx.coroutines.CompletableDeferred<JsonObject>) {
+        val correlationId = "ask_${messageId.incrementAndGet()}"
+        waitingForAnswer[correlationId] = answer
+        answer.invokeOnCompletion { waitingForAnswer.remove(correlationId) }
+        sendCommand(command, payload, correlationId = correlationId)
+    }
+
     /** 取电脑上那条对话的最近几句,回来就并进会话。没连着就算了,连上时会再取。 */
     suspend fun syncConversation() {
         if (_connectionState.value != AIPConnectionState.AUTHENTICATED) return
@@ -710,6 +721,10 @@ class AIPClient(
                     // 服务端把语音回复的正文放在 data.text(兼容 data.response)。
                     // 只有能和先前的提问配上对的才算对话内容 —— 配不上的是设备命令结果。
                     val data = json["data"] as? JsonObject
+                    waitingForAnswer[resultCorrelationId]?.let {
+                        it.complete(data ?: JsonObject(emptyMap()))
+                        return
+                    }
                     AipPureLogic.recentLines(data)?.let { lines ->
                         conversationRecorder?.mergeFromCenter(lines)
                         return
@@ -1140,9 +1155,6 @@ class AIPClient(
         internal fun buildWsUrl(baseUrl: String, devId: String): String =
             AipPureLogic.buildWsUrl(baseUrl, devId)
 
-        internal fun parseDeviceList(payload: JsonElement): List<DeviceInfo> =
-            AipPureLogic.parseDeviceList(payload)
-
         fun unpackMsgpack(data: ByteArray): String? =
             AipPureLogic.unpackMsgpack(data) { why ->
                 Log.w("AIPClient", "Msgpack unpack failed: $why")
@@ -1164,28 +1176,6 @@ class AIPClient(
         private const val CONNECT_AWAKE_MS = 20_000L
 
     }
-
-    /**
-     * DEVICE: 查询已连接的设备列表。（属于 AIPClient —— 用其 sendCommand/deviceId；
-     * 此前被误放进 AIPMessage 数据类,引用 sendCommand 无法解析,是编译阻塞的真凶。）
-     */
-    suspend fun queryDeviceList(): DeviceListResult {
-        return try {
-            sendCommand("query_devices", buildJsonObject {
-                put("request_id", "dev_${System.currentTimeMillis()}")
-            })
-            // 等待响应（简化版，实际应通过 SharedFlow 收集）
-            DeviceListResult.Loading
-        } catch (e: Exception) {
-            DeviceListResult.Error(e.message ?: "Unknown error")
-        }
-    }
-
-    /**
-     * DEVICE: 解析设备列表响应。
-     */
-    fun parseDeviceList(payload: JsonElement): List<DeviceInfo> =
-        Companion.parseDeviceList(payload)
 
     /**
      * 暴露 deviceId 给 DevicesScreen 使用。

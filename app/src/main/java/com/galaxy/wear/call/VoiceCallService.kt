@@ -65,7 +65,7 @@ class VoiceCallService : Service() {
         val app = applicationContext as? GalaxyWearApplication
         if (app == null || !app.isAipClientReady()) {
             Log.w(TAG, "AIP 客户端未就绪,通话无法建立")
-            _lastFailure.value = "手表还没连上网关，先连上再拨"
+            _lastFailure.value = "还没连上电脑，连上再打"
             stopSelf()
             return START_NOT_STICKY
         }
