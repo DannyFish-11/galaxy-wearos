@@ -239,6 +239,9 @@ class GalaxyWearApplication : Application() {
     /** 下一次重连该用第几条候选。连上之后由 [rememberWorkingPath] 归位。 */
     private var candidateCursor = 0
 
+    /** 上次连上以后又拨了几次。 */
+    private var triedInVain = 0
+
     /**
      * 最近一次试的那条**候选**的原始地址 —— 连上之后用它反查"这次是哪条路通的"。
      *
@@ -356,6 +359,7 @@ class GalaxyWearApplication : Application() {
      */
     private fun nextConnectUrl(fallback: String): String {
         lastAttemptedUrl = fallback
+        triedInVain++
         val stored = pairClaimClient.storedCandidates()
         if (stored.isEmpty()) return fallback
         val ordered = com.ufo.galaxy.shared.protocol.ConnectionPathPlanner.planAttempts(
@@ -389,9 +393,29 @@ class GalaxyWearApplication : Application() {
      * 而不是留一个猜的值。
      */
     private fun rememberWorkingPath(url: String) {
+        triedInVain = 0
         val kind = pairClaimClient.storedCandidates().firstOrNull { it.url == url }?.kind ?: return
         pairClaimClient.rememberGoodKind(kind)
         candidateCursor = 0
+    }
+
+    /**
+     * 在同一个 Wi-Fi 里认回自己的智能体(它换了电脑,或者电脑换了地址),以后先拨那里,不用重新配对。
+     * 走 tailnet 的用不着这一步:它的内网地址跟着它走。
+     *
+     * @param refusedAt 刚说不认这块表的地址,找到的还是它就不算;null = 找到没试过的地址才算。
+     */
+    private suspend fun refindAgent(refusedAt: String?): Boolean {
+        val agent = pairClaimClient.agentId() ?: return false
+        val token = pairClaimClient.storedToken() ?: return false
+        val url = gatewayDiscovery.refind(agent, token, MDNS_TIMEOUT_MS)?.wsUrl ?: return false
+        val tried = if (refusedAt != null) listOf(refusedAt) else pairClaimClient.storedCandidates().map { it.url }
+        if (tried.any { PairClaimClient.isAt(it, url) }) return false
+        Log.i(TAG, "智能体换了地址,已经认回来了")
+        pairClaimClient.adoptAddress(url)
+        encryptedPrefs.edit().putString(KEY_SERVER_URL, url).apply()
+        candidateCursor = 0
+        return true
     }
 
     // WARNING-9: Reusable discovery components to avoid creating new instances on every call.
@@ -526,12 +550,22 @@ class GalaxyWearApplication : Application() {
             val savedUrl = encryptedPrefs.getString(KEY_SERVER_URL, "").orEmpty()
             val savedToken = encryptedPrefs.getString(KEY_AUTH_TOKEN, "").orEmpty()
             if (savedUrl.isEmpty() || savedToken.isEmpty()) null
-            else AIPClient.Attempt(nextConnectUrl(savedUrl), freshToken(savedToken))
+            else {
+                // 知道的路一条条都试过一轮了:智能体可能搬到了别的电脑,或者电脑换了地址
+                val paths = pairClaimClient.storedCandidates().size
+                if (paths > 0 && triedInVain > 0 && triedInVain % paths == 0) refindAgent(refusedAt = null)
+                // 先续令牌再取地址:续的时候也可能把它认回到新地址
+                val token = freshToken(savedToken)
+                AIPClient.Attempt(nextConnectUrl(savedUrl), token)
+            }
         }
         aipClient.onWayIn = { if (pairClaimClient.adoptWayIn(it)) ensureTailnet() }
         aipClient.onAuthRejected = { reason ->
-            Log.w(TAG, "网关不认这块表的令牌($reason),需要重新配对")
-            _needsRepair.value = true
+            Log.w(TAG, "网关不认这块表的令牌($reason)")
+            appScope.launch {
+                // 原来那个地址上现在可能是别人的智能体,自己的就在旁边
+                if (refindAgent(refusedAt = lastAttemptedUrl)) reconnectNow(waiting = true) else _needsRepair.value = true
+            }
         }
         // 一直连着的表也要续:只在连上那一刻续的话,连着超过一周,手里就是一枚过期的令牌,下次断线就再也连不回来。
         appScope.launch {
@@ -1099,8 +1133,10 @@ class GalaxyWearApplication : Application() {
                 r.token
             }
             PairClaimClient.RenewResult.NeedsRepair -> {
-                Log.w(TAG, "配对令牌不能用了，需要重新配对")
-                _needsRepair.value = true
+                if (!refindAgent(refusedAt = null)) {
+                    Log.w(TAG, "配对令牌不能用了，需要重新配对")
+                    _needsRepair.value = true
+                }
                 connectToken
             }
             is PairClaimClient.RenewResult.Failed -> {

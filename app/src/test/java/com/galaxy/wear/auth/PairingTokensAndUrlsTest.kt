@@ -97,4 +97,28 @@ class PairingTokensAndUrlsTest {
             assertFalse(t, CapabilityTokenExpiry.isExpired(t, now))
         }
     }
+
+    // ── 智能体换了电脑:认回来的那条先拨 ────────────────────────────────────
+
+    private val told = listOf(
+        PairClaimClient.Candidate("lan", "ws://192.168.1.5:9000/ws/device/pc", 1),
+        PairClaimClient.Candidate("tailscale", "ws://100.64.0.1:9000/ws/device/pc", 2),
+    )
+
+    @Test
+    fun `an address found again goes first and the next one replaces it`() {
+        val once = PairClaimClient.withAddress(told, "ws://192.168.1.8:9000")
+        assertEquals(listOf("ws://192.168.1.8:9000") + told.map { it.url }, once.map { it.url })
+        assertEquals("lan", once.first().kind)
+        val twice = PairClaimClient.withAddress(once, "ws://192.168.1.9:9000")
+        assertEquals(listOf("ws://192.168.1.9:9000") + told.map { it.url }, twice.map { it.url })
+        assertEquals("已经有的不重复排", 2, PairClaimClient.withAddress(told, "ws://192.168.1.5:9000").size)
+    }
+
+    @Test
+    fun `the same computer is recognised with and without the device path`() {
+        assertTrue(PairClaimClient.isAt("ws://192.168.1.5:9000/ws/device/pc", "ws://192.168.1.5:9000"))
+        assertFalse(PairClaimClient.isAt("ws://192.168.1.50:9000", "ws://192.168.1.5:9000"))
+        assertFalse(PairClaimClient.isAt("ws://192.168.1.5:90001", "ws://192.168.1.5:9000"))
+    }
 }

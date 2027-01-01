@@ -217,6 +217,7 @@ class PairClaimClient(private val context: Context) {
                 ?.get("reason")?.jsonPrimitive?.contentOrNull
             persist(token, candidates)
             persistTailnet(tailnet)
+            keepAgent(body)
 
             ClaimResult(
                 ok = true,
@@ -342,6 +343,7 @@ class PairClaimClient(private val context: Context) {
         plainPrefs.edit()
             .remove(KEY_CANDIDATES)
             .remove(KEY_LAST_GOOD)
+            .remove(KEY_AGENT)
             .remove(KEY_TAILNET_CONTROL_URL)
             .remove(KEY_TAILNET_SIGN_IN)
             .remove(KEY_TAILNET_JOINED)
@@ -396,10 +398,25 @@ class PairClaimClient(private val context: Context) {
         if (fresh.isEmpty() || storedToken() == null) return false
         val signInAt = payload["sign_in"]?.jsonPrimitive?.contentOrNull.orEmpty()
         val newServer = signInAt.isNotBlank() && storedTailnetJoin()?.controlUrl != signInAt
+        keepAgent(payload)
         val moved = fresh != storedCandidates()
         if (moved) persistCandidates(fresh)
         if (newServer) persistTailnet(TailnetJoin(signInAt, null, signIn = true))
         return moved || newServer
+    }
+
+    /** 配上的是哪个智能体;旧版网关不报,是 null。它换了电脑,凭这个认回来([adoptAddress])。 */
+    fun agentId(): String? = plainPrefs.getString(KEY_AGENT, null)?.takeIf { it.isNotBlank() }
+
+    private fun keepAgent(told: JsonObject) {
+        val agent = told["agent_id"]?.jsonPrimitive?.contentOrNull.orEmpty()
+        if (agent.isNotBlank()) plainPrefs.edit().putString(KEY_AGENT, agent).apply()
+    }
+
+    /** 在同一个 Wi-Fi 里认回了自己的智能体:以后先拨 [wsUrl]。 */
+    fun adoptAddress(wsUrl: String) {
+        persistCandidates(withAddress(storedCandidates(), wsUrl))
+        rememberGoodKind("lan")
     }
 
     /** 钥匙已经用掉(手表已加入 tailnet)。 */
@@ -488,6 +505,7 @@ class PairClaimClient(private val context: Context) {
         const val KEY_GATEWAY_TOKEN = "gateway_token"
         const val KEY_CANDIDATES = "gateway_candidates_json"
         const val KEY_LAST_GOOD = "last_good_candidate_kind"
+        const val KEY_AGENT = "agent_id"
         const val KEY_TAILNET_CONTROL_URL = "tailnet_control_url"
         const val KEY_TAILNET_SIGN_IN = "tailnet_sign_in"
         const val KEY_TAILNET_JOINED = "tailnet_joined"
@@ -495,6 +513,16 @@ class PairClaimClient(private val context: Context) {
 
         /** 一次性钥匙等价于"能以一台新设备的身份进你的 tailnet",进加密存储。 */
         const val KEY_TAILNET_AUTH_KEY = "tailnet_auth_key"
+
+        /** 自己找回来的那条排在电脑报的(从 1 起)前面;再找到别的地址时换掉它。 */
+        private const val REFOUND = 0
+
+        internal fun withAddress(known: List<Candidate>, wsUrl: String): List<Candidate> =
+            listOf(Candidate("lan", wsUrl, REFOUND)) + known.filter { it.priority != REFOUND && !isAt(it.url, wsUrl) }
+
+        /** [url](可能带着 `/ws/device/…`)是不是就是 [wsUrl] 那台。 */
+        internal fun isAt(url: String, wsUrl: String): Boolean = url == wsUrl || url.startsWith("$wsUrl/")
+
         private const val HTTP_TOO_MANY_REQUESTS = 429
         private const val HTTP_FORBIDDEN = 403
         private const val HTTP_BAD_REQUEST = 400
