@@ -105,11 +105,8 @@ class ConversationStore(
      *
      * 手表自己记过的那句(刚说完、刚收到时先记下的)和电脑上的是同一句,换成电脑那条,不留两份:同一个人、
      * 同样的话、隔得不久,一条对一条。智能体只发给手表的通知不在那条对话里,照样留着。
-     *
-     * @return 手表自己记的哪一条 → 换成了电脑的哪一条
      */
-    fun merge(lines: List<ConversationMessage>): Map<String, String> = synchronized(lock) {
-        val claimed = mutableMapOf<String, String>()
+    fun merge(lines: List<ConversationMessage>) = synchronized(lock) {
         val before = messages.toList()
         for (line in lines.sortedBy { it.timestampMs }) {
             if (line.timestampMs <= store.clearedAtMs) continue
@@ -120,7 +117,6 @@ class ConversationStore(
             }
             val own = messages.indexOfFirst { !it.fromCenter && sameLine(it, line) }
             if (own >= 0) {
-                claimed[messages[own].id] = line.id
                 seenIds.remove(messages[own].id)
                 messages[own] = line.copy(text = fuller(messages[own].text, line.text))
             } else {
@@ -129,7 +125,6 @@ class ConversationStore(
             seenIds.add(line.id)
         }
         if (messages != before) settle()
-        claimed
     }
 
     /** 电脑上那条对话里已经有这句了吗(取最近几句时先到了)。 */

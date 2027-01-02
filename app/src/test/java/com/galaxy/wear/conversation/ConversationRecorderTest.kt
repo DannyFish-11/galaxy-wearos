@@ -167,8 +167,8 @@ class ConversationRecorderTest {
         assertEquals(3, store.conversation("c9").size)
     }
 
-    private fun center(n: Int, role: Role, text: String, at: Long) =
-        ConversationMessage(ConversationMessage.CENTER_ID + "s:$n", "", role, text, at)
+    private fun center(n: Int, role: Role, text: String, at: Long, answers: String = "") =
+        ConversationMessage(ConversationMessage.CENTER_ID + "s:$n", "", role, text, at, answers)
 
     @Test
     fun `电脑上说的并进来，手表自己说的那句不出现两遍`() {
@@ -219,7 +219,11 @@ class ConversationRecorderTest {
 
         r.mergeFromCenter(listOf(center(1, Role.USER, "帮我订会议室", 1_100)))
         assertTrue("还没做完", r.hasLostAnswers())
-        val done = listOf(center(1, Role.USER, "帮我订会议室", 1_100), center(2, Role.ASSISTANT, "订好了", 9_000))
+        // 前面交代的另一件事先做完了:它紧跟在这句提问后面,但不是这句的回答
+        val other = listOf(center(1, Role.USER, "帮我订会议室", 1_100), center(2, Role.ASSISTANT, "周报写好了", 5_000, "cmd_0"))
+        r.mergeFromCenter(other)
+        assertTrue("别的回答不算", told.isEmpty() && r.hasLostAnswers())
+        val done = other + center(3, Role.ASSISTANT, "订好了", 9_000, "cmd_1")
         r.mergeFromCenter(done)
         r.mergeFromCenter(done)
 

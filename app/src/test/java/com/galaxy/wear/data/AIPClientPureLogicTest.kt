@@ -316,11 +316,12 @@ class AIPClientPureLogicTest {
               {"id":"s1:3","role":"user","text":"你好","ts_ms":1700000000000,"device_id":""},
               {"id":"s1:4","role":"tool","text":"{}","ts_ms":1700000000001},
               {"role":"assistant","text":"没有编号","ts_ms":1700000000002},
-              {"id":"s1:5","role":"assistant","text":"在","ts_ms":1700000000003}]}"""
+              {"id":"s1:5","role":"assistant","text":"在","ts_ms":1700000000003,"in_reply_to":"say_1"}]}"""
         ).jsonObject
         val lines = AipPureLogic.recentLines(data)!!
         assertEquals(listOf("center:s1:3", "center:s1:5"), lines.map { it.id })
         assertTrue(lines.all { it.fromCenter })
+        assertEquals(listOf("", "say_1"), lines.map { it.inReplyTo })
         assertNull("普通的回答不是这种回包", AipPureLogic.recentLines(Json.parseToJsonElement("""{"text":"好"}""").jsonObject))
     }
 }

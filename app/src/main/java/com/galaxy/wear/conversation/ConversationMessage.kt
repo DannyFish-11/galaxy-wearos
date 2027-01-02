@@ -11,6 +11,7 @@ package com.galaxy.wear.conversation
  * @param role          谁说的。
  * @param text          正文。
  * @param timestampMs   发生时间(不是到达时间)。补传的消息按它归位。
+ * @param inReplyTo     电脑说的:这句回答对着哪次提问(提问时给的相关 id);不知道为空串。不存盘 —— 只用来认回答。
  */
 data class ConversationMessage(
     val id: String,
@@ -18,6 +19,7 @@ data class ConversationMessage(
     val role: Role,
     val text: String,
     val timestampMs: Long,
+    val inReplyTo: String = "",
 ) {
     /** 电脑上那条对话里的一句;否则是手表自己记的。 */
     val fromCenter: Boolean get() = id.startsWith(CENTER_ID)

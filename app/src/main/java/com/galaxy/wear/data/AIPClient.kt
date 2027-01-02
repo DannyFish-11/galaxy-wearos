@@ -540,7 +540,8 @@ class AIPClient(
     suspend fun sendVoiceQuery(transcript: String, sessionId: String = "") {
         // 自己造 correlationId 而不是让 sendCommand 内部生成:回复回来时要靠它认领。
         // command_result 同时也是**设备命令**的结果,不配对就无从分辨哪条是对话。
-        val correlationId = "cmd_${messageId.incrementAndGet()}"
+        // 断过线后还要凭它在电脑的对话里认回答,所以重开 App 也不能重号。
+        val correlationId = "say_${java.util.UUID.randomUUID()}"
         conversationRecorder?.recordUserQuery(transcript, correlationId = correlationId, conversationId = sessionId)
         try {
             sendCommand(

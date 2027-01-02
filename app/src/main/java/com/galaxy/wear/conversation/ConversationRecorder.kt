@@ -122,17 +122,11 @@ class ConversationRecorder(
 
     /** 电脑上那条对话的最近几句来了：并进会话；断线时没收到的回答就在里面。 */
     fun mergeFromCenter(lines: List<ConversationMessage>) {
-        val claimed = store.merge(lines)
+        store.merge(lines)
         val answers = synchronized(lock) {
-            pendingQueries.replaceAll { _, asked -> claimed[asked.messageId]?.let { asked.copy(messageId = it) } ?: asked }
-            val found = pendingQueries.filterValues { it.lost }.mapNotNull { (id, asked) ->
-                val at = lines.indexOfFirst { it.id == asked.messageId }
-                val answer = if (at < 0) null else lines.drop(at + 1).firstOrNull { it.role == ConversationMessage.Role.ASSISTANT }
-                answer?.let { id to it }
-            }
-            found.forEach { pendingQueries.remove(it.first) }
-            _waiting.value = pendingQueries.isNotEmpty()
-            found.map { it.second }
+            // 认编号,不认「紧跟在后面的那句」:后台在做着别的事时,先冒出来的可能是别的回答
+            lines.filter { pendingQueries[it.inReplyTo]?.lost == true && pendingQueries.remove(it.inReplyTo) != null }
+                .also { _waiting.value = pendingQueries.isNotEmpty() }
         }
         answers.forEach { onAnswer(it) }
     }

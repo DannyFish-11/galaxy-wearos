@@ -108,6 +108,7 @@ internal object AipPureLogic {
                 role = role,
                 text = line.text("text") ?: return@mapNotNull null,
                 timestampMs = (line["ts_ms"] as? JsonPrimitive)?.longOrNull ?: return@mapNotNull null,
+                inReplyTo = line.text("in_reply_to").orEmpty(),
             )
         }
     }
